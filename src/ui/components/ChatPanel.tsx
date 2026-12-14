@@ -1,10 +1,29 @@
 import { useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
+import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import type { ChatMessage, ToolActivity, TopicState } from "../../core/types.ts";
 import { PHASE_META } from "../../core/types.ts";
 import { ChatComposer } from "./ChatComposer.tsx";
 import type { SelectOption } from "./Select.tsx";
+
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS = [rehypeKatex];
+
+/** Normalize \(...\) and \[...\] LaTeX delimiters to $...$ / $$...$$ outside fenced/inline code. */
+function normalizeMathDelimiters(md: string): string {
+  return md
+    .split(/(```[\s\S]*?```|`[^`\n]+`)/g)
+    .map((part, idx) =>
+      idx % 2 === 1
+        ? part
+        : part
+            .replace(/\\\[([\s\S]*?)\\\]/g, (_, expr) => `$$${expr}$$`)
+            .replace(/\\\((.+?)\\\)/g, (_, expr) => `$${expr}$`),
+    )
+    .join("");
+}
 
 interface ChatPanelProps {
   topic: TopicState;
@@ -91,7 +110,9 @@ export function ChatPanel({
               </div>
 
               <div className="prose">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{topic.practice.prompt}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
+                  {normalizeMathDelimiters(topic.practice.prompt)}
+                </ReactMarkdown>
               </div>
 
               {topic.practice.hints.length > 0 && topic.practice.status === "active" && (
@@ -154,7 +175,9 @@ export function ChatPanel({
               )}
 
               <div className="prose">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
+                  {normalizeMathDelimiters(msg.content)}
+                </ReactMarkdown>
               </div>
             </article>
           ))}
@@ -204,7 +227,9 @@ export function ChatPanel({
                     </details>
                   )}
                   <div className="prose">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingText}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
+                      {normalizeMathDelimiters(streamingText)}
+                    </ReactMarkdown>
                   </div>
                 </>
               )}
