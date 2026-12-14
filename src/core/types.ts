@@ -17,6 +17,7 @@ export type RecallStage = 0 | 1 | 2 | 3;
 export interface ConceptNode {
   id: string;
   title: string;
+  cluster: string;
   summary: string;
   premises: string[];
   claims: string[];
@@ -25,6 +26,7 @@ export interface ConceptNode {
   revealed: boolean;
   recallStage: RecallStage;
   nextReviewAt: string | null;
+  sessionIds: string[];
   updatedAt: string;
 }
 
@@ -33,6 +35,12 @@ export interface GraphEdge {
   source: string;
   target: string;
   label?: string;
+}
+
+export interface GlobalKnowledgeGraph {
+  nodes: ConceptNode[];
+  edges: GraphEdge[];
+  updatedAt: string;
 }
 
 export interface PracticeSession {
@@ -60,7 +68,11 @@ export interface ChatMessage {
   toolEvents?: ToolActivity[];
 }
 
-export interface TopicState {
+/**
+ * Stored per chat session inside `sessions/<id>/session.json`.
+ * References nodes in the single Global Knowledge Graph via `focusNodeIds`.
+ */
+export interface SessionRecord {
   id: string;
   title: string;
   goal: string;
@@ -68,16 +80,23 @@ export interface TopicState {
   phase: Phase;
   graphMode: GraphMode;
   activeNodeId: string | null;
+  focusNodeIds: string[];
   passiveStreak: number;
   attachments: string[];
   agyConversationId: string | null;
   model: string | null;
-  nodes: ConceptNode[];
-  edges: GraphEdge[];
   practice: PracticeSession | null;
-  nextReviewAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * Hydrated session view sent to the UI (session state + its relevant slice of the Global Graph).
+ */
+export interface TopicState extends SessionRecord {
+  nodes: ConceptNode[];
+  edges: GraphEdge[];
+  nextReviewAt: string | null;
 }
 
 export interface TopicSummary {
@@ -97,6 +116,7 @@ export interface DueReviewItem {
   topicTitle: string;
   nodeId: string;
   nodeTitle: string;
+  cluster: string;
   recallStage: RecallStage;
   nextReviewAt: string;
   overdueDays: number;

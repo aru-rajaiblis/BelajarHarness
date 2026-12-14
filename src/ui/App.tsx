@@ -3,13 +3,15 @@ import type {
   AgyModelInfo,
   AppSettings,
   ChatMessage,
+  ConceptNode,
   DueReviewItem,
+  GlobalKnowledgeGraph,
   GraphMode,
   ToolActivity,
   TopicState,
   TopicSummary,
 } from "../core/types.ts";
-import { API_BASE, api, type GraphTopicPayload } from "./api.ts";
+import { API_BASE, api } from "./api.ts";
 import { ChatComposer } from "./components/ChatComposer.tsx";
 import { ChatPanel } from "./components/ChatPanel.tsx";
 import { ConstellationGraph } from "./components/ConstellationGraph.tsx";
@@ -55,7 +57,11 @@ export function App() {
   });
   const [models, setModels] = useState<AgyModelInfo[]>([]);
   const [topics, setTopics] = useState<TopicSummary[]>([]);
-  const [graphTopics, setGraphTopics] = useState<GraphTopicPayload[]>([]);
+  const [globalGraph, setGlobalGraph] = useState<GlobalKnowledgeGraph>({
+    nodes: [],
+    edges: [],
+    updatedAt: "",
+  });
   const [dueItems, setDueItems] = useState<DueReviewItem[]>([]);
   const [loadingSidebar, setLoadingSidebar] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -124,7 +130,7 @@ export function App() {
     ]);
     setTopics(tRes.topics);
     setDueItems(dRes.items);
-    setGraphTopics(gRes.topics);
+    setGlobalGraph(gRes.graph);
   }, []);
 
   // Boot: load settings, models, topics, and due reviews
@@ -146,7 +152,7 @@ export function App() {
         setModels(mRes.models);
         setTopics(tRes.topics);
         setDueItems(dRes.items);
-        setGraphTopics(gRes.topics);
+        setGlobalGraph(gRes.graph);
         setBootError(null);
       } catch (err) {
         if (!active) return;
@@ -325,9 +331,19 @@ export function App() {
   };
 
   const handleStartDueReview = async (item: DueReviewItem) => {
-    setActiveTopicId(item.topicId);
     try {
-      const { topic: updated } = await api.override(item.topicId, {
+      let targetSessionId = item.topicId;
+      if (!targetSessionId || !topics.some((t) => t.id === targetSessionId)) {
+        const { topic: created } = await api.createTopic({
+          title: `Review: ${item.nodeTitle}`,
+          model: settings.defaultModel,
+          focusNodeIds: [item.nodeId],
+          activeNodeId: item.nodeId,
+        });
+        targetSessionId = created.id;
+      }
+      setActiveTopicId(targetSessionId);
+      const { topic: updated } = await api.override(targetSessionId, {
         action: "start_review_node",
         nodeId: item.nodeId,
         triggerAgent: true,
@@ -339,22 +355,64 @@ export function App() {
     }
   };
 
-  const handleSelectConstellationNode = async (topicId: string, nodeId?: string) => {
-    setActiveTopicId(topicId);
-    if (nodeId) {
+  const handleSelectConstellationNode = async (node: ConceptNode) => {
+    // Open the most recent existing session that touched this node, or spin up a fresh session focused on it.
+    const existingSession = topics.find((t) => node.sessionIds.includes(t.id));
+    if (existingSession) {
+      setActiveTopicId(existingSession.id);
       try {
-        const { topic: updated } = await api.override(topicId, {
+        const { topic: updated } = await api.override(existingSession.id, {
           action: "select_node",
-          nodeId,
+          nodeId: node.id,
         });
         setTopic(updated);
       } catch {
-        // Opening topic still succeeds even if node focus fails.
+        // Opening session still succeeds.
       }
+      return;
+    }
+
+    try {
+      const { topic: created } = await api.createTopic({
+        title: node.title,
+        model: draftModel || settings.defaultModel,
+        focusNodeIds: [node.id],
+        activeNodeId: node.id,
+      });
+      await refreshSidebar();
+      setActiveTopicId(created.id);
+      setTopic(created);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const hasConstellation = graphTopics.some((t) => t.nodes.length > 0);
+  const handleSelectConstellationCluster = async (clusterName: string, nodeIds: string[]) => {
+    const idSet = new Set(nodeIds);
+    const matchingNode = globalGraph.nodes.find((n) => idSet.has(n.id) && n.sessionIds.length > 0);
+    const existingSession = matchingNode
+      ? topics.find((t) => matchingNode.sessionIds.includes(t.id))
+      : undefined;
+    if (existingSession) {
+      setActiveTopicId(existingSession.id);
+      return;
+    }
+    try {
+      const { topic: created } = await api.createTopic({
+        title: clusterName,
+        model: draftModel || settings.defaultModel,
+        focusNodeIds: nodeIds,
+        activeNodeId: nodeIds[0],
+      });
+      await refreshSidebar();
+      setActiveTopicId(created.id);
+      setTopic(created);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const hasConstellation = globalGraph.nodes.length > 0;
 
   const modelOptions =
     models.length > 0
@@ -399,9 +457,10 @@ export function App() {
           hasConstellation ? (
             <div className="home-constellation-view">
               <ConstellationGraph
-                topics={graphTopics}
+                graph={globalGraph}
                 theme={settings.theme}
-                onSelectTopicNode={(tid, nid) => void handleSelectConstellationNode(tid, nid)}
+                onSelectNode={(node) => void handleSelectConstellationNode(node)}
+                onSelectCluster={(name, ids) => void handleSelectConstellationCluster(name, ids)}
               />
 
               <div className="home-constellation-composer">

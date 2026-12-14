@@ -2,22 +2,16 @@ import type {
   AgyModelInfo,
   AppSettings,
   ChatMessage,
-  ConceptNode,
   DueReviewItem,
-  GraphEdge,
-  Phase,
+  GlobalKnowledgeGraph,
   SubjectType,
   TopicState,
   TopicSummary,
 } from "../core/types.ts";
 
-export interface GraphTopicPayload {
-  id: string;
-  title: string;
-  phase: Phase;
-  updatedAt: string;
-  nodes: ConceptNode[];
-  edges: GraphEdge[];
+export interface VaultGraphResponse {
+  graph: GlobalKnowledgeGraph;
+  sessions: Array<{ id: string; title: string; updatedAt: string }>;
 }
 
 // In Vite dev we proxy /api -> 127.0.0.1:47821; in Tauri production webview we hit localhost sidecar directly.
@@ -50,13 +44,15 @@ export const api = {
     reqJson<{ models: AgyModelInfo[] }>(`/api/models${refresh ? "?refresh=1" : ""}`),
   listTopics: () => reqJson<{ topics: TopicSummary[] }>("/api/topics"),
   listDue: () => reqJson<{ items: DueReviewItem[] }>("/api/due"),
-  getVaultGraph: () => reqJson<{ topics: GraphTopicPayload[] }>("/api/graph"),
+  getVaultGraph: () => reqJson<VaultGraphResponse>("/api/graph"),
   createTopic: (payload: {
     title: string;
     goal?: string;
     subjectType?: SubjectType;
     attachments?: string[];
     model?: string;
+    focusNodeIds?: string[];
+    activeNodeId?: string;
   }) => reqJson<{ topic: TopicState }>("/api/topics", { method: "POST", body: JSON.stringify(payload) }),
   getTopic: (id: string) =>
     reqJson<{ topic: TopicState; messages: ChatMessage[]; running: boolean }>(`/api/topics/${encodeURIComponent(id)}`),
@@ -77,7 +73,6 @@ export const api = {
 };
 
 export async function pickLocalPath(directory: boolean): Promise<string | null> {
-  // Uses Tauri native file dialog when running inside Tauri desktop shell.
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");

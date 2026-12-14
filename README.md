@@ -8,10 +8,11 @@ Aplikasi desktop *local-first* untuk belajar mendalam tanpa ilusi kompetensi, te
 - **Frontend:** React 19 + Vite + `@xyflow/react` + `@dagrejs/dagre` (Mode Jalan *fog-of-war* & Mode Menyeluruh)
 - **Sidecar:** Node 26 TypeScript (`src/sidecar/server.ts`) — HTTP + SSE + Streamable HTTP MCP server (`/mcp`)
 - **LLM Engine:** `agy` CLI lokal (`stream-json`, `--conversation`, daftar model dinamis dari `agy models`) dengan plugin workspace-local (`.runtime/agy-workspace/.agents/plugins/learnharness/`) tanpa menyentuh konfigurasi global `agy`
-- **Storage Hybrid di Vault Obsidian (`008 - LearnHarness/<slug>/`):**
-  - `<slug>.md` (Mermaid graph otomatis + frontmatter fase & jadwal recall)
-  - `concepts/<node-id>.md` (`[[Wiki Links]]` untuk Obsidian Graph View)
-  - `.harness/state.json` & `.harness/messages.jsonl`
+- **Storage Hybrid di Vault Obsidian (`008 - LearnHarness/`):**
+  - `008 - LearnHarness.md` — Master Note dengan Mermaid Global Graph, daftar klaster konsep, dan daftar sesi
+  - `concepts/<node-id>.md` — 1 Knowledge Graph global terpadu ber-`[[Wiki Links]]` untuk Obsidian Graph View (dipakai bersama lintas sesi tanpa duplikat)
+  - `sessions/<session-id>/` — `session.json` & `messages.jsonl` per sesi chat (menghapus sesi tidak menghapus konsep global)
+  - `.harness/` — `graph.json` & `settings.json` (otomatis memigrasi folder topik format lama v0.1)
 
 ## Cara Menjalankan
 

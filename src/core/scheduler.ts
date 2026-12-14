@@ -1,4 +1,10 @@
-import type { ConceptNode, DueReviewItem, RecallStage, TopicState } from "./types.ts";
+import type {
+  ConceptNode,
+  DueReviewItem,
+  GlobalKnowledgeGraph,
+  RecallStage,
+  SessionRecord,
+} from "./types.ts";
 
 // Fixed intervals agreed for v1: H+2 -> H+7 -> H+21; shaky recall resets to H+2.
 // ponytail: upgrade to FSRS/SM-2 only if per-card ease tuning becomes necessary.
@@ -53,27 +59,40 @@ export function computeTopicNextReview(nodes: ConceptNode[]): string | null {
   return dates[0] ?? null;
 }
 
-export function getDueReviews(
-  topics: TopicState[],
+/**
+ * Computes global due reviews across the unified Knowledge Graph (each concept appears once).
+ */
+export function getGlobalDueReviews(
+  graph: GlobalKnowledgeGraph,
+  sessions: SessionRecord[],
   todayStr: string = toLocalDateString(),
 ): DueReviewItem[] {
+  const sessionMap = new Map(sessions.map((s) => [s.id, s]));
   const items: DueReviewItem[] = [];
-  for (const topic of topics) {
-    for (const node of topic.nodes) {
-      if (!node.nextReviewAt) continue;
-      const overdue = diffDays(node.nextReviewAt, todayStr);
-      if (overdue >= 0) {
-        items.push({
-          topicId: topic.id,
-          topicTitle: topic.title,
-          nodeId: node.id,
-          nodeTitle: node.title,
-          recallStage: node.recallStage,
-          nextReviewAt: node.nextReviewAt,
-          overdueDays: overdue,
-        });
-      }
-    }
+
+  for (const node of graph.nodes) {
+    if (!node.nextReviewAt) continue;
+    const overdue = diffDays(node.nextReviewAt, todayStr);
+    if (overdue < 0) continue;
+
+    // Pick the most recently updated session linked to this node (if still present).
+    const linkedSessions = node.sessionIds
+      .map((id) => sessionMap.get(id))
+      .filter((s): s is SessionRecord => Boolean(s))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const latestSession = linkedSessions[0];
+
+    items.push({
+      topicId: latestSession?.id ?? "",
+      topicTitle: latestSession?.title ?? node.cluster,
+      nodeId: node.id,
+      nodeTitle: node.title,
+      cluster: node.cluster,
+      recallStage: node.recallStage,
+      nextReviewAt: node.nextReviewAt,
+      overdueDays: overdue,
+    });
   }
-  return items.sort((a, b) => b.overdueDays - a.overdueDays || a.topicTitle.localeCompare(b.topicTitle));
+
+  return items.sort((a, b) => b.overdueDays - a.overdueDays || a.nodeTitle.localeCompare(b.nodeTitle));
 }

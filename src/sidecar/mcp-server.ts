@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { revealNextNode, slugify } from "../core/graph.ts";
-import { advanceRecall, computeTopicNextReview } from "../core/scheduler.ts";
+import { revealNextNodeInSlice, sliceGraphForSession, slugify } from "../core/graph.ts";
+import { advanceRecall } from "../core/scheduler.ts";
 import type {
   ConceptNode,
   GraphEdge,
@@ -32,18 +32,32 @@ const VALID_STATUSES = new Set<NodeStatus>([
 const TOOLS = [
   {
     name: "harness_get_state",
-    description: "Read the current BelajarHarness topic state, phase, knowledge graph nodes/edges, and active practice.",
+    description:
+      "Read the current BelajarHarness session state, its relevant slice of the Global Knowledge Graph, and active practice.",
     inputSchema: {
       type: "object",
       properties: {
-        topicId: { type: "string", description: "Topic slug from [HARNESS_STATE]" },
+        topicId: { type: "string", description: "Session ID from [HARNESS_STATE]" },
       },
       required: ["topicId"],
     },
   },
   {
+    name: "harness_search_graph",
+    description:
+      "Search across the user's entire Global Knowledge Graph (all past sessions & clusters) to find existing concept nodes before creating new ones.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Keyword, topic, or concept name to search" },
+      },
+      required: ["query"],
+    },
+  },
+  {
     name: "harness_set_phase",
-    description: "Transition the learning session phase (orient, explore, map_deepen, practice, retain) and optionally graphMode or subjectType.",
+    description:
+      "Transition the learning session phase (orient, explore, map_deepen, practice, retain) and optionally graphMode or subjectType.",
     inputSchema: {
       type: "object",
       properties: {
@@ -58,11 +72,17 @@ const TOOLS = [
   },
   {
     name: "harness_upsert_graph",
-    description: "Create or update concept nodes and directed dependency edges in the topic Knowledge Graph (also syncs Obsidian .md & Mermaid).",
+    description:
+      "Upsert concept nodes and directed dependency edges into the user's SINGLE Global Knowledge Graph (automatically links them to this session and syncs Obsidian Vault). ALWAYS reuse existing node IDs and cluster names when a concept already exists!",
     inputSchema: {
       type: "object",
       properties: {
         topicId: { type: "string" },
+        cluster: {
+          type: "string",
+          description:
+            "Default domain/cluster name for new nodes (e.g. 'LLM', 'Database Indexing'). Reuse an existing cluster name when extending the same subject.",
+        },
         nodes: {
           type: "array",
           items: {
@@ -70,6 +90,7 @@ const TOOLS = [
             properties: {
               id: { type: "string" },
               title: { type: "string" },
+              cluster: { type: "string" },
               summary: { type: "string" },
               premises: { type: "array", items: { type: "string" } },
               claims: { type: "array", items: { type: "string" } },
@@ -114,7 +135,8 @@ const TOOLS = [
   },
   {
     name: "harness_update_mastery",
-    description: "Record implicit or explicit understanding for a single concept node (status, premises, claims, summary).",
+    description:
+      "Record implicit or explicit understanding for a concept node in the Global Knowledge Graph (status, premises, claims, summary).",
     inputSchema: {
       type: "object",
       properties: {
@@ -134,7 +156,8 @@ const TOOLS = [
   },
   {
     name: "harness_start_practice",
-    description: "Start a Lock-in Practice challenge card (conceptual Feynman/study case OR procedural step-by-step problem with 3 graduated hints). Automatically switches graph to full mode.",
+    description:
+      "Start a Lock-in Practice challenge card (conceptual Feynman/study case OR procedural step-by-step problem with 3 graduated hints). Automatically switches graph to full mode.",
     inputSchema: {
       type: "object",
       properties: {
@@ -153,7 +176,8 @@ const TOOLS = [
   },
   {
     name: "harness_record_practice_result",
-    description: "Record whether the user's Lock-in Practice attempt passed or needs repair. Updates mastery status and schedules H+2/H+7/H+21 spaced recall.",
+    description:
+      "Record whether the user's Lock-in Practice attempt passed or needs repair. Updates global mastery status and schedules H+2/H+7/H+21 spaced recall.",
     inputSchema: {
       type: "object",
       properties: {
@@ -212,7 +236,7 @@ export class HarnessMcpHandler {
       return reply({
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "belajar-harness-core", version: "0.1.0" },
+        serverInfo: { name: "belajar-harness-core", version: "0.2.0" },
       });
     }
 
@@ -236,28 +260,67 @@ export class HarnessMcpHandler {
   }
 
   executeTool(name: string, args: Record<string, unknown>): string {
-    const topicId = String(args.topicId || "");
-    const topic = this.store.getTopic(topicId);
-    if (!topic) {
-      throw new Error(`Topic "${topicId}" not found.`);
+    const now = new Date().toISOString();
+
+    if (name === "harness_search_graph") {
+      const q = String(args.query || "").trim().toLowerCase();
+      const graph = this.store.getGraph();
+      const clusters = Array.from(new Set(graph.nodes.map((n) => n.cluster)));
+      const matches = !q
+        ? graph.nodes.slice(0, 30)
+        : graph.nodes.filter(
+            (n) =>
+              n.id.toLowerCase().includes(q) ||
+              n.title.toLowerCase().includes(q) ||
+              n.cluster.toLowerCase().includes(q) ||
+              n.summary.toLowerCase().includes(q),
+          );
+      return JSON.stringify(
+        {
+          totalGlobalNodes: graph.nodes.length,
+          clusters,
+          matches: matches.slice(0, 30).map((n) => ({
+            id: n.id,
+            title: n.title,
+            cluster: n.cluster,
+            status: n.status,
+            isCrux: n.isCrux,
+            summary: n.summary,
+            claims: n.claims,
+          })),
+        },
+        null,
+        2,
+      );
     }
 
-    const now = new Date().toISOString();
+    const sessionId = String(args.topicId || "");
+    const session = this.store.getSession(sessionId);
+    if (!session) {
+      throw new Error(`Session "${sessionId}" not found.`);
+    }
+
+    const emitHydrated = (reason: string): TopicState => {
+      const hydrated = this.store.getTopic(session.id)!;
+      this.onTopicUpdated(hydrated, reason);
+      return hydrated;
+    };
 
     switch (name) {
       case "harness_get_state": {
+        const hydrated = this.store.getTopic(session.id)!;
         return JSON.stringify(
           {
-            id: topic.id,
-            title: topic.title,
-            phase: topic.phase,
-            graphMode: topic.graphMode,
-            subjectType: topic.subjectType,
-            activeNodeId: topic.activeNodeId,
-            passiveStreak: topic.passiveStreak,
-            nodes: topic.nodes,
-            edges: topic.edges,
-            practice: topic.practice,
+            id: hydrated.id,
+            title: hydrated.title,
+            phase: hydrated.phase,
+            graphMode: hydrated.graphMode,
+            subjectType: hydrated.subjectType,
+            activeNodeId: hydrated.activeNodeId,
+            passiveStreak: hydrated.passiveStreak,
+            nodes: hydrated.nodes,
+            edges: hydrated.edges,
+            practice: hydrated.practice,
           },
           null,
           2,
@@ -267,71 +330,107 @@ export class HarnessMcpHandler {
       case "harness_set_phase": {
         const phase = String(args.phase || "") as Phase;
         if (!VALID_PHASES.has(phase)) throw new Error(`Invalid phase: ${phase}`);
-        topic.phase = phase;
+        session.phase = phase;
         if (args.graphMode === "journey" || args.graphMode === "full") {
-          topic.graphMode = args.graphMode as GraphMode;
+          session.graphMode = args.graphMode as GraphMode;
         } else if (phase === "practice" || phase === "retain") {
-          topic.graphMode = "full";
+          session.graphMode = "full";
         } else if (phase === "map_deepen") {
-          topic.graphMode = "journey";
+          session.graphMode = "journey";
         }
         if (
           args.subjectType === "auto" ||
           args.subjectType === "conceptual" ||
           args.subjectType === "procedural"
         ) {
-          topic.subjectType = args.subjectType as SubjectType;
+          session.subjectType = args.subjectType as SubjectType;
         }
         if (typeof args.activeNodeId === "string" && args.activeNodeId) {
           const targetId = slugify(args.activeNodeId);
-          const found = topic.nodes.find((n) => n.id === targetId);
+          const graph = this.store.getGraph();
+          const found = graph.nodes.find((n) => n.id === targetId);
           if (found) {
             found.revealed = true;
             if (found.status === "unseen") found.status = "in-progress";
-            topic.activeNodeId = found.id;
+            if (!found.sessionIds.includes(session.id)) found.sessionIds.push(session.id);
+            found.updatedAt = now;
+            if (!session.focusNodeIds.includes(found.id)) session.focusNodeIds.push(found.id);
+            session.activeNodeId = found.id;
+            this.store.saveGraph(graph);
           }
         }
-        this.store.saveTopic(topic);
-        this.onTopicUpdated(topic, `Phase -> ${phase}`);
-        return `Updated phase to "${phase}" (graphMode=${topic.graphMode}).`;
+        this.store.saveSession(session);
+        emitHydrated(`Phase -> ${phase}`);
+        return `Updated phase to "${phase}" (graphMode=${session.graphMode}).`;
       }
 
       case "harness_upsert_graph": {
         const incomingNodes = Array.isArray(args.nodes) ? args.nodes : [];
         const incomingEdges = Array.isArray(args.edges) ? args.edges : [];
-        const nodeMap = new Map<string, ConceptNode>(topic.nodes.map((n) => [n.id, n]));
+        const defaultCluster =
+          typeof args.cluster === "string" && args.cluster.trim()
+            ? args.cluster.trim()
+            : session.title;
+
+        const graph = this.store.getGraph();
+        const nodeMap = new Map<string, ConceptNode>(graph.nodes.map((n) => [n.id, n]));
+        const focusSet = new Set<string>(session.focusNodeIds);
 
         for (const raw of incomingNodes) {
           const r = raw as Record<string, unknown>;
           const id = slugify(String(r.id || r.title || ""));
           const existing = nodeMap.get(id);
-          const statusCandidate = String(r.status || existing?.status || "unseen") as NodeStatus;
-          const status: NodeStatus = VALID_STATUSES.has(statusCandidate)
-            ? statusCandidate
-            : "unseen";
+
+          // Preserve verified/understood mastery if a new session re-references an already-mastered node as "unseen".
+          const incomingStatus = typeof r.status === "string" ? (r.status as NodeStatus) : undefined;
+          let status: NodeStatus = existing?.status ?? "unseen";
+          if (incomingStatus && VALID_STATUSES.has(incomingStatus)) {
+            const downgradeToUnseen =
+              incomingStatus === "unseen" && existing && existing.status !== "unseen";
+            if (!downgradeToUnseen) {
+              status = incomingStatus;
+            }
+          }
+
+          const cluster =
+            typeof r.cluster === "string" && r.cluster.trim()
+              ? r.cluster.trim()
+              : existing?.cluster || defaultCluster;
 
           const merged: ConceptNode = {
             id,
             title: String(r.title || existing?.title || id),
-            summary: typeof r.summary === "string" ? r.summary : (existing?.summary ?? ""),
+            cluster,
+            summary:
+              typeof r.summary === "string" && r.summary.trim()
+                ? r.summary
+                : (existing?.summary ?? ""),
             premises: Array.isArray(r.premises)
-              ? r.premises.map(String)
+              ? Array.from(new Set([...(existing?.premises ?? []), ...r.premises.map(String)]))
               : (existing?.premises ?? []),
-            claims: Array.isArray(r.claims) ? r.claims.map(String) : (existing?.claims ?? []),
+            claims: Array.isArray(r.claims)
+              ? Array.from(new Set([...(existing?.claims ?? []), ...r.claims.map(String)]))
+              : (existing?.claims ?? []),
             status,
             isCrux: typeof r.isCrux === "boolean" ? r.isCrux : (existing?.isCrux ?? false),
-            revealed: typeof r.revealed === "boolean" ? r.revealed : (existing?.revealed ?? false),
+            revealed:
+              typeof r.revealed === "boolean"
+                ? r.revealed || Boolean(existing?.revealed)
+                : (existing?.revealed ?? false),
             recallStage: existing?.recallStage ?? 0,
             nextReviewAt: existing?.nextReviewAt ?? null,
+            sessionIds: Array.from(new Set([...(existing?.sessionIds ?? []), session.id])),
             updatedAt: now,
           };
+
           nodeMap.set(id, merged);
+          focusSet.add(id);
         }
 
-        topic.nodes = Array.from(nodeMap.values());
+        graph.nodes = Array.from(nodeMap.values());
 
         if (incomingEdges.length > 0) {
-          const edgeMap = new Map<string, GraphEdge>(topic.edges.map((e) => [e.id, e]));
+          const edgeMap = new Map<string, GraphEdge>(graph.edges.map((e) => [e.id, e]));
           for (const raw of incomingEdges) {
             const r = raw as Record<string, unknown>;
             const source = slugify(String(r.source || ""));
@@ -346,57 +445,81 @@ export class HarnessMcpHandler {
               label: typeof r.label === "string" && r.label ? r.label : undefined,
             });
           }
-          topic.edges = Array.from(edgeMap.values());
+          graph.edges = Array.from(edgeMap.values());
         }
+
+        session.focusNodeIds = Array.from(focusSet);
 
         if (typeof args.activeNodeId === "string" && args.activeNodeId) {
           const activeId = slugify(args.activeNodeId);
-          const found = topic.nodes.find((n) => n.id === activeId);
+          const found = nodeMap.get(activeId);
           if (found) {
             found.revealed = true;
             if (found.status === "unseen") found.status = "in-progress";
-            topic.activeNodeId = found.id;
+            session.activeNodeId = found.id;
           }
-        } else if (!topic.activeNodeId && topic.nodes.length > 0) {
-          const firstRevealed = topic.nodes.find((n) => n.revealed) || topic.nodes[0];
-          firstRevealed.revealed = true;
-          if (firstRevealed.status === "unseen") firstRevealed.status = "in-progress";
-          topic.activeNodeId = firstRevealed.id;
+        } else if (!session.activeNodeId && session.focusNodeIds.length > 0) {
+          const first =
+            session.focusNodeIds.map((id) => nodeMap.get(id)).find((n) => n?.revealed) ||
+            nodeMap.get(session.focusNodeIds[0]);
+          if (first) {
+            first.revealed = true;
+            if (first.status === "unseen") first.status = "in-progress";
+            session.activeNodeId = first.id;
+          }
         }
 
-        this.store.saveTopic(topic);
-        this.onTopicUpdated(topic, `Graph updated (${topic.nodes.length} nodes)`);
-        return `Synced ${topic.nodes.length} nodes and ${topic.edges.length} edges to Obsidian Vault.`;
+        this.store.saveGraph(graph);
+        this.store.saveSession(session);
+        const hydrated = emitHydrated(`Global Graph updated (${graph.nodes.length} total nodes)`);
+        return `Synced into Global Knowledge Graph (${graph.nodes.length} total global nodes; ${hydrated.nodes.length} nodes in this session's view).`;
       }
 
       case "harness_reveal_next": {
+        const graph = this.store.getGraph();
+        const slice = sliceGraphForSession(graph, session);
         let revealed: ConceptNode | null = null;
+
         if (typeof args.nodeId === "string" && args.nodeId) {
           const targetId = slugify(args.nodeId);
-          const found = topic.nodes.find((n) => n.id === targetId);
-          if (!found) throw new Error(`Node "${targetId}" not found.`);
+          const found = graph.nodes.find((n) => n.id === targetId);
+          if (!found) throw new Error(`Node "${targetId}" not found in Global Graph.`);
           found.revealed = true;
           if (found.status === "unseen") found.status = "in-progress";
+          if (!found.sessionIds.includes(session.id)) found.sessionIds.push(session.id);
           found.updatedAt = now;
-          topic.activeNodeId = found.id;
+          if (!session.focusNodeIds.includes(found.id)) session.focusNodeIds.push(found.id);
+          session.activeNodeId = found.id;
           revealed = found;
         } else {
-          revealed = revealNextNode(topic);
-          if (revealed) revealed.updatedAt = now;
+          const next = revealNextNodeInSlice(slice.nodes, slice.edges, session.activeNodeId);
+          if (next) {
+            const globalNode = graph.nodes.find((n) => n.id === next.id)!;
+            globalNode.revealed = true;
+            if (globalNode.status === "unseen") globalNode.status = "in-progress";
+            if (!globalNode.sessionIds.includes(session.id)) globalNode.sessionIds.push(session.id);
+            globalNode.updatedAt = now;
+            if (!session.focusNodeIds.includes(globalNode.id)) session.focusNodeIds.push(globalNode.id);
+            session.activeNodeId = globalNode.id;
+            revealed = globalNode;
+          }
         }
 
         if (!revealed) {
-          return "All concept nodes have already been revealed or completed. Ready for Lock-in Practice.";
+          return "All concept nodes in this scope have already been revealed or completed. Ready for Lock-in Practice.";
         }
-        this.store.saveTopic(topic);
-        this.onTopicUpdated(topic, `Revealed: ${revealed.title}`);
+
+        this.store.saveGraph(graph);
+        this.store.saveSession(session);
+        emitHydrated(`Revealed: ${revealed.title}`);
         return `Revealed and focused node "${revealed.id}" (${revealed.title}, isCrux=${revealed.isCrux}).`;
       }
 
       case "harness_update_mastery": {
         const nodeId = slugify(String(args.nodeId || ""));
-        const node = topic.nodes.find((n) => n.id === nodeId);
-        if (!node) throw new Error(`Node "${nodeId}" not found.`);
+        const graph = this.store.getGraph();
+        const node = graph.nodes.find((n) => n.id === nodeId);
+        if (!node) throw new Error(`Node "${nodeId}" not found in Global Graph.`);
         const status = String(args.status || "") as NodeStatus;
         if (!VALID_STATUSES.has(status)) throw new Error(`Invalid status: ${status}`);
 
@@ -410,31 +533,33 @@ export class HarnessMcpHandler {
           node.claims = Array.from(new Set([...node.claims, ...args.claims.map(String)]));
         }
         if (typeof args.isCrux === "boolean") node.isCrux = args.isCrux;
+        if (!node.sessionIds.includes(session.id)) node.sessionIds.push(session.id);
         node.updatedAt = now;
 
-        // Reset passive streak when mastery progresses via real check/explanation.
+        if (!session.focusNodeIds.includes(node.id)) session.focusNodeIds.push(node.id);
         if (status === "understood" || status === "verified" || status === "gap") {
-          topic.passiveStreak = 0;
+          session.passiveStreak = 0;
         }
 
-        this.store.saveTopic(topic);
-        this.onTopicUpdated(topic, `${node.title} -> ${status}`);
-        return `Updated node "${node.id}" to status "${status}" and synced Vault Markdown.`;
+        this.store.saveGraph(graph);
+        this.store.saveSession(session);
+        emitHydrated(`${node.title} -> ${status}`);
+        return `Updated global node "${node.id}" to status "${status}" and synced Vault Markdown.`;
       }
 
       case "harness_start_practice": {
         const mode = args.mode === "procedural" ? "procedural" : "conceptual";
         const targetNodeIds = Array.isArray(args.targetNodeIds)
           ? args.targetNodeIds.map((x) => slugify(String(x)))
-          : topic.activeNodeId
-            ? [topic.activeNodeId]
+          : session.activeNodeId
+            ? [session.activeNodeId]
             : [];
         const prompt = String(args.prompt || "").trim();
         const hints = Array.isArray(args.hints) ? args.hints.map(String).slice(0, 3) : [];
 
-        topic.phase = "practice";
-        topic.graphMode = "full";
-        topic.practice = {
+        session.phase = "practice";
+        session.graphMode = "full";
+        session.practice = {
           active: true,
           mode,
           targetNodeIds,
@@ -444,11 +569,14 @@ export class HarnessMcpHandler {
           status: "active",
         };
         if (targetNodeIds[0]) {
-          topic.activeNodeId = targetNodeIds[0];
+          session.activeNodeId = targetNodeIds[0];
+          for (const tid of targetNodeIds) {
+            if (!session.focusNodeIds.includes(tid)) session.focusNodeIds.push(tid);
+          }
         }
 
-        this.store.saveTopic(topic);
-        this.onTopicUpdated(topic, `Practice started (${mode})`);
+        this.store.saveSession(session);
+        emitHydrated(`Practice started (${mode})`);
         return `Practice card opened (${mode}) for [${targetNodeIds.join(", ")}] with ${hints.length} hints. Graph switched to full mode.`;
       }
 
@@ -457,35 +585,39 @@ export class HarnessMcpHandler {
         const feedback = String(args.feedback || "").trim();
         const targetIds = Array.isArray(args.targetNodeIds)
           ? args.targetNodeIds.map((x) => slugify(String(x)))
-          : (topic.practice?.targetNodeIds ?? (topic.activeNodeId ? [topic.activeNodeId] : []));
+          : (session.practice?.targetNodeIds ?? (session.activeNodeId ? [session.activeNodeId] : []));
 
+        const graph = this.store.getGraph();
         const scheduledSummary: string[] = [];
         for (const id of targetIds) {
-          const node = topic.nodes.find((n) => n.id === id);
+          const node = graph.nodes.find((n) => n.id === id);
           if (!node) continue;
           const next = advanceRecall(node.recallStage, passed);
           node.recallStage = next.recallStage;
           node.nextReviewAt = next.nextReviewAt;
           node.status = passed ? "verified" : "gap";
           node.revealed = true;
+          if (!node.sessionIds.includes(session.id)) node.sessionIds.push(session.id);
           node.updatedAt = now;
-          scheduledSummary.push(`${node.id}: ${node.status}, nextReview=${node.nextReviewAt} (stage ${node.recallStage})`);
+          scheduledSummary.push(
+            `${node.id}: ${node.status}, nextReview=${node.nextReviewAt} (stage ${node.recallStage})`,
+          );
         }
 
-        if (topic.practice) {
-          topic.practice.active = false;
-          topic.practice.status = passed ? "passed" : "needs_review";
-          topic.practice.feedback = feedback;
+        if (session.practice) {
+          session.practice.active = false;
+          session.practice.status = passed ? "passed" : "needs_review";
+          session.practice.feedback = feedback;
         }
 
-        topic.phase = passed ? "retain" : "map_deepen";
-        topic.graphMode = "full";
-        topic.passiveStreak = 0;
-        topic.nextReviewAt = computeTopicNextReview(topic.nodes);
+        session.phase = passed ? "retain" : "map_deepen";
+        session.graphMode = "full";
+        session.passiveStreak = 0;
 
-        this.store.saveTopic(topic);
-        this.onTopicUpdated(topic, passed ? "Practice passed & scheduled" : "Practice needs repair");
-        return `Recorded practice result (passed=${passed}). ${scheduledSummary.join("; ")}.`;
+        this.store.saveGraph(graph);
+        this.store.saveSession(session);
+        emitHydrated(passed ? "Practice passed & scheduled" : "Practice needs repair");
+        return `Recorded practice result (passed=${passed}) in Global Knowledge Graph. ${scheduledSummary.join("; ")}.`;
       }
 
       default:

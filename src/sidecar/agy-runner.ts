@@ -70,8 +70,9 @@ function summarizeToolEvent(toolName: string, params: Record<string, unknown> | 
     const innerName = String(params?.ToolName || "harness");
     const friendly: Record<string, string> = {
       harness_get_state: "Membaca state belajar",
+      harness_search_graph: "Mencari konsep di Global Graph",
       harness_set_phase: "Mengubah fase belajar",
-      harness_upsert_graph: "Memperbarui Knowledge Graph",
+      harness_upsert_graph: "Memperbarui Global Knowledge Graph",
       harness_reveal_next: "Membuka node berikutnya",
       harness_update_mastery: "Mencatat pemahaman konsep",
       harness_start_practice: "Menyiapkan tantangan Practice",

@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ConceptNode, NodeStatus } from "../../core/types.ts";
-import type { GraphTopicPayload } from "../api.ts";
+import type { ConceptNode, GlobalKnowledgeGraph, NodeStatus } from "../../core/types.ts";
 
 interface PositionedNode {
-  key: string;
-  topicId: string;
-  topicTitle: string;
+  id: string;
+  cluster: string;
   clusterIndex: number;
   hueRgb: [number, number, number];
   node: ConceptNode;
@@ -14,24 +12,23 @@ interface PositionedNode {
 }
 
 interface PositionedEdge {
-  fromKey: string;
-  toKey: string;
-  crossTopic: boolean;
+  fromId: string;
+  toId: string;
+  crossCluster: boolean;
   hueRgb: [number, number, number];
 }
 
 interface ClusterMeta {
-  topicId: string;
-  title: string;
+  name: string;
   cx: number;
   cy: number;
   labelY: number;
   rx: number;
   ry: number;
   hueRgb: [number, number, number];
+  nodeIds: string[];
 }
 
-// Curated muted editorial constellation hues (distinct per topic cluster, never neon slop)
 const CLUSTER_HUES: Array<[number, number, number]> = [
   [86, 176, 134],  // sage
   [96, 158, 212],  // steel blue
@@ -51,69 +48,64 @@ function hashString(str: string): number {
   return (h >>> 0) / 4294967295;
 }
 
-function tokenizeTitle(s: string): Set<string> {
-  const stop = new Set(["yang", "dengan", "untuk", "dalam", "pada", "dari", "atau", "the", "and", "for", "with"]);
-  return new Set(
-    s
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
-      .split(/\s+/)
-      .filter((w) => w.length >= 5 && !stop.has(w)),
-  );
-}
-
-function buildConstellationLayout(topics: GraphTopicPayload[]): {
+function buildConstellationLayout(graph: GlobalKnowledgeGraph): {
   nodes: PositionedNode[];
   edges: PositionedEdge[];
   clusters: ClusterMeta[];
   bounds: { minX: number; maxX: number; minY: number; maxY: number };
 } {
-  const activeTopics = topics.filter((t) => t.nodes.length > 0);
+  // Group all global nodes by their domain cluster
+  const grouped = new Map<string, ConceptNode[]>();
+  for (const node of graph.nodes) {
+    const cname = node.cluster?.trim() || "Umum";
+    const list = grouped.get(cname) ?? [];
+    list.push(node);
+    grouped.set(cname, list);
+  }
+
+  const clusterEntries = Array.from(grouped.entries());
   const allNodes: PositionedNode[] = [];
-  const allEdges: PositionedEdge[] = [];
   const clusters: ClusterMeta[] = [];
 
-  const clusterSpacingX = 210;
-  const startX = -((activeTopics.length - 1) * clusterSpacingX) / 2;
+  const clusterSpacingX = 220;
+  const startX = -((clusterEntries.length - 1) * clusterSpacingX) / 2;
 
-  activeTopics.forEach((topic, cIdx) => {
+  clusterEntries.forEach(([clusterName, clusterNodes], cIdx) => {
     const hueRgb = CLUSTER_HUES[cIdx % CLUSTER_HUES.length];
     const centerX = startX + cIdx * clusterSpacingX;
-    // Slight organic vertical wave across clusters so the skyline feels natural
-    const baseYOffset = (hashString(topic.id) - 0.5) * 90;
+    const baseYOffset = (hashString(clusterName) - 0.5) * 90;
+    const clusterNodeIdSet = new Set(clusterNodes.map((n) => n.id));
 
-    // Topological layer depth per node inside this topic
     const incoming = new Map<string, string[]>();
     const outgoing = new Map<string, string[]>();
-    for (const n of topic.nodes) {
+    for (const n of clusterNodes) {
       incoming.set(n.id, []);
       outgoing.set(n.id, []);
     }
-    for (const e of topic.edges) {
-      if (incoming.has(e.target) && outgoing.has(e.source)) {
+    for (const e of graph.edges) {
+      if (clusterNodeIdSet.has(e.source) && clusterNodeIdSet.has(e.target)) {
         incoming.get(e.target)!.push(e.source);
         outgoing.get(e.source)!.push(e.target);
       }
     }
 
     const depth = new Map<string, number>();
-    const roots = topic.nodes.filter((n) => (incoming.get(n.id)?.length ?? 0) === 0);
-    const queue = (roots.length > 0 ? roots : [topic.nodes[0]]).map((n) => ({ id: n.id, d: 0 }));
+    const roots = clusterNodes.filter((n) => (incoming.get(n.id)?.length ?? 0) === 0);
+    const queue = (roots.length > 0 ? roots : [clusterNodes[0]]).map((n) => ({ id: n.id, d: 0 }));
     while (queue.length > 0) {
       const { id, d } = queue.shift()!;
       if (depth.has(id) && depth.get(id)! >= d) continue;
       depth.set(id, d);
       for (const next of outgoing.get(id) ?? []) {
-        if (d < 20) queue.push({ id: next, d: d + 1 });
+        if (d < 24) queue.push({ id: next, d: d + 1 });
       }
     }
-    for (const n of topic.nodes) {
+    for (const n of clusterNodes) {
       if (!depth.has(n.id)) depth.set(n.id, 0);
     }
 
-    // Group by layer
     const layers = new Map<number, ConceptNode[]>();
-    for (const n of topic.nodes) {
+    for (const n of clusterNodes) {
       const d = depth.get(n.id) ?? 0;
       const arr = layers.get(d) ?? [];
       arr.push(n);
@@ -131,10 +123,10 @@ function buildConstellationLayout(topics: GraphTopicPayload[]): {
     let maxY = -Infinity;
 
     for (const [layerIdx, layerNodes] of sortedLayers) {
-      const spreadX = Math.min(44, 130 / Math.max(1, layerNodes.length));
+      const spreadX = Math.min(46, 136 / Math.max(1, layerNodes.length));
       layerNodes.forEach((node, i) => {
-        const jx = (hashString(`${topic.id}:${node.id}:x`) - 0.5) * 26;
-        const jy = (hashString(`${topic.id}:${node.id}:y`) - 0.5) * 20;
+        const jx = (hashString(`${node.id}:x`) - 0.5) * 26;
+        const jy = (hashString(`${node.id}:y`) - 0.5) * 20;
         const x = centerX + (i - (layerNodes.length - 1) / 2) * spreadX + jx;
         const y = topY + layerIdx * layerStepY + jy;
         minX = Math.min(minX, x);
@@ -143,9 +135,8 @@ function buildConstellationLayout(topics: GraphTopicPayload[]): {
         maxY = Math.max(maxY, y);
 
         allNodes.push({
-          key: `${topic.id}:${node.id}`,
-          topicId: topic.id,
-          topicTitle: topic.title,
+          id: node.id,
+          cluster: clusterName,
           clusterIndex: cIdx,
           hueRgb,
           node,
@@ -155,59 +146,37 @@ function buildConstellationLayout(topics: GraphTopicPayload[]): {
       });
     }
 
-    for (const e of topic.edges) {
-      const fromKey = `${topic.id}:${e.source}`;
-      const toKey = `${topic.id}:${e.target}`;
-      if (
-        topic.nodes.some((n) => n.id === e.source) &&
-        topic.nodes.some((n) => n.id === e.target)
-      ) {
-        allEdges.push({ fromKey, toKey, crossTopic: false, hueRgb });
-      }
-    }
-
     clusters.push({
-      topicId: topic.id,
-      title: topic.title,
+      name: clusterName,
       cx: (minX + maxX) / 2,
       cy: (minY + maxY) / 2,
       labelY: (minY + maxY) / 2 + 4,
-      rx: Math.max(68, (maxX - minX) / 2 + 54),
-      ry: Math.max(92, (maxY - minY) / 2 + 62),
+      rx: Math.max(70, (maxX - minX) / 2 + 56),
+      ry: Math.max(94, (maxY - minY) / 2 + 64),
       hueRgb,
+      nodeIds: clusterNodes.map((n) => n.id),
     });
   });
 
-  // Detect subtle cross-topic conceptual bridges by shared significant words
-  const tokensByNode = allNodes.map((pn) => tokenizeTitle(`${pn.node.title} ${pn.node.id}`));
-  let crossCount = 0;
-  for (let i = 0; i < allNodes.length && crossCount < 18; i++) {
-    for (let j = i + 1; j < allNodes.length && crossCount < 18; j++) {
-      if (allNodes[i].topicId === allNodes[j].topicId) continue;
-      let shared = false;
-      for (const tok of tokensByNode[i]) {
-        if (tokensByNode[j].has(tok)) {
-          shared = true;
-          break;
-        }
-      }
-      if (shared) {
-        allEdges.push({
-          fromKey: allNodes[i].key,
-          toKey: allNodes[j].key,
-          crossTopic: true,
-          hueRgb: allNodes[i].hueRgb,
-        });
-        crossCount++;
-      }
-    }
+  const nodeById = new Map(allNodes.map((n) => [n.id, n]));
+  const allEdges: PositionedEdge[] = [];
+  for (const e of graph.edges) {
+    const a = nodeById.get(e.source);
+    const b = nodeById.get(e.target);
+    if (!a || !b) continue;
+    allEdges.push({
+      fromId: a.id,
+      toId: b.id,
+      crossCluster: a.cluster !== b.cluster,
+      hueRgb: a.hueRgb,
+    });
   }
 
   let minX = -200;
   let maxX = 200;
   let minY = -160;
   let maxY = 160;
-  if (allNodes.length > 0) {
+  if (clusters.length > 0) {
     minX = Math.min(...clusters.map((c) => c.cx - c.rx));
     maxX = Math.max(...clusters.map((c) => c.cx + c.rx));
     minY = Math.min(...clusters.map((c) => c.cy - c.ry));
@@ -227,15 +196,17 @@ const STATUS_LABEL: Record<NodeStatus, string> = {
 };
 
 interface ConstellationGraphProps {
-  topics: GraphTopicPayload[];
+  graph: GlobalKnowledgeGraph;
   theme: "light" | "dark";
-  onSelectTopicNode: (topicId: string, nodeId?: string) => void;
+  onSelectNode: (node: ConceptNode) => void;
+  onSelectCluster: (clusterName: string, nodeIds: string[]) => void;
 }
 
 export function ConstellationGraph({
-  topics,
+  graph,
   theme,
-  onSelectTopicNode,
+  onSelectNode,
+  onSelectCluster,
 }: ConstellationGraphProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -245,26 +216,21 @@ export function ConstellationGraph({
   const [hovered, setHovered] = useState<{ node: PositionedNode; sx: number; sy: number } | null>(
     null,
   );
-  const [hoveredClusterId, setHoveredClusterId] = useState<string | null>(null);
+  const [hoveredCluster, setHoveredCluster] = useState<string | null>(null);
 
-  // Camera transform: world -> screen: sx = x * scale + tx
   const [camera, setCamera] = useState({ tx: 0, ty: 0, scale: 1 });
-  const dragRef = useRef<{
-    active: boolean;
-    moved: boolean;
-    startX: number;
-    startY: number;
-    origTx: number;
-    origTy: number;
-  }>({ active: false, moved: false, startX: 0, startY: 0, origTx: 0, origTy: 0 });
+  const dragRef = useRef({
+    active: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    origTx: 0,
+    origTy: 0,
+  });
 
-  const layout = useMemo(() => buildConstellationLayout(topics), [topics]);
-  const nodeByKey = useMemo(
-    () => new Map(layout.nodes.map((n) => [n.key, n])),
-    [layout.nodes],
-  );
+  const layout = useMemo(() => buildConstellationLayout(graph), [graph]);
+  const nodeById = useMemo(() => new Map(layout.nodes.map((n) => [n.id, n])), [layout.nodes]);
 
-  // Resize observer
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -280,7 +246,6 @@ export function ConstellationGraph({
     return () => ro.disconnect();
   }, []);
 
-  // Auto-fit camera whenever layout or canvas size changes
   const fitCamera = () => {
     const bw = Math.max(220, layout.bounds.maxX - layout.bounds.minX);
     const bh = Math.max(200, layout.bounds.maxY - layout.bounds.minY);
@@ -306,7 +271,6 @@ export function ConstellationGraph({
 
   const query = search.trim().toLowerCase();
 
-  // Draw constellation on Canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -324,15 +288,15 @@ export function ConstellationGraph({
     const toScreenX = (x: number) => x * camera.scale + camera.tx;
     const toScreenY = (y: number) => y * camera.scale + camera.ty;
 
-    const matchingKeys = new Set<string>();
+    const matchingIds = new Set<string>();
     if (query) {
       for (const pn of layout.nodes) {
         if (
           pn.node.title.toLowerCase().includes(query) ||
-          pn.topicTitle.toLowerCase().includes(query) ||
+          pn.cluster.toLowerCase().includes(query) ||
           pn.node.summary.toLowerCase().includes(query)
         ) {
-          matchingKeys.add(pn.key);
+          matchingIds.add(pn.id);
         }
       }
     }
@@ -344,7 +308,7 @@ export function ConstellationGraph({
       const rx = c.rx * camera.scale;
       const ry = c.ry * camera.scale;
       const [r, g, b] = c.hueRgb;
-      const alpha = hoveredClusterId === c.topicId ? (isDark ? 0.2 : 0.16) : isDark ? 0.13 : 0.09;
+      const alpha = hoveredCluster === c.name ? (isDark ? 0.2 : 0.16) : isDark ? 0.13 : 0.09;
 
       ctx.save();
       ctx.translate(sx, sy);
@@ -360,23 +324,22 @@ export function ConstellationGraph({
       ctx.restore();
     }
 
-    // 2. Hairline edges (intra-topic & cross-topic)
+    // 2. Hairline edges (real Global Graph edges)
     for (const edge of layout.edges) {
-      const a = nodeByKey.get(edge.fromKey);
-      const b = nodeByKey.get(edge.toKey);
+      const a = nodeById.get(edge.fromId);
+      const b = nodeById.get(edge.toId);
       if (!a || !b) continue;
 
       const isHighlighted =
-        hovered?.node.key === a.key ||
-        hovered?.node.key === b.key ||
-        (query.length > 0 && (matchingKeys.has(a.key) || matchingKeys.has(b.key)));
-
-      const dimmed = query.length > 0 && !matchingKeys.has(a.key) && !matchingKeys.has(b.key);
+        hovered?.node.id === a.id ||
+        hovered?.node.id === b.id ||
+        (query.length > 0 && (matchingIds.has(a.id) || matchingIds.has(b.id)));
+      const dimmed = query.length > 0 && !matchingIds.has(a.id) && !matchingIds.has(b.id);
       const [r, g, bCol] = edge.hueRgb;
 
       ctx.save();
       ctx.beginPath();
-      if (edge.crossTopic) ctx.setLineDash([3, 4]);
+      if (edge.crossCluster) ctx.setLineDash([3, 4]);
       ctx.moveTo(toScreenX(a.x), toScreenY(a.y));
       ctx.lineTo(toScreenX(b.x), toScreenY(b.y));
 
@@ -386,11 +349,11 @@ export function ConstellationGraph({
       } else if (dimmed) {
         ctx.strokeStyle = isDark ? "rgba(255,255,255,0.04)" : "rgba(28,25,23,0.05)";
         ctx.lineWidth = 0.8;
-      } else if (edge.crossTopic) {
-        ctx.strokeStyle = isDark ? "rgba(255,255,255,0.12)" : "rgba(28,25,23,0.12)";
-        ctx.lineWidth = 0.8;
+      } else if (edge.crossCluster) {
+        ctx.strokeStyle = isDark ? "rgba(255,255,255,0.16)" : "rgba(28,25,23,0.16)";
+        ctx.lineWidth = 0.85;
       } else {
-        ctx.strokeStyle = isDark ? "rgba(235,230,220,0.19)" : "rgba(28,25,23,0.19)";
+        ctx.strokeStyle = isDark ? "rgba(235,230,220,0.2)" : "rgba(28,25,23,0.2)";
         ctx.lineWidth = 0.9;
       }
       ctx.stroke();
@@ -401,8 +364,8 @@ export function ConstellationGraph({
     for (const pn of layout.nodes) {
       const sx = toScreenX(pn.x);
       const sy = toScreenY(pn.y);
-      const isHovered = hovered?.node.key === pn.key;
-      const isMatch = query.length > 0 && matchingKeys.has(pn.key);
+      const isHovered = hovered?.node.id === pn.id;
+      const isMatch = query.length > 0 && matchingIds.has(pn.id);
       const dimmed = query.length > 0 && !isMatch;
       const [r, g, bCol] = pn.hueRgb;
 
@@ -414,7 +377,8 @@ export function ConstellationGraph({
             : pn.node.status === "gap"
               ? 3.3
               : 2.3;
-      const radius = (isHovered ? baseRadius + 1.8 : isMatch ? baseRadius + 1.1 : baseRadius) *
+      const radius =
+        (isHovered ? baseRadius + 1.8 : isMatch ? baseRadius + 1.1 : baseRadius) *
         Math.max(0.85, Math.min(1.2, camera.scale));
 
       if (pn.node.isCrux && !dimmed) {
@@ -448,7 +412,7 @@ export function ConstellationGraph({
       ctx.fill();
     }
 
-    // 4. Clean monospace cluster titles centered over each constellation
+    // 4. Clean monospace cluster titles
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const fontSize = Math.max(10.5, Math.min(13, 11.5 * camera.scale));
@@ -458,10 +422,9 @@ export function ConstellationGraph({
       const sx = toScreenX(c.cx);
       const sy = toScreenY(c.labelY);
       const [r, g, bCol] = c.hueRgb;
-      const isClusterHovered = hoveredClusterId === c.topicId || hovered?.node.topicId === c.topicId;
+      const isClusterHovered = hoveredCluster === c.name || hovered?.node.cluster === c.name;
 
-      const labelText = c.title.length > 26 ? `${c.title.slice(0, 24)}…` : c.title;
-      // Subtle readable backdrop shadow behind label
+      const labelText = c.name.length > 26 ? `${c.name.slice(0, 24)}…` : c.name;
       ctx.fillStyle = isDark ? "rgba(19, 20, 23, 0.72)" : "rgba(247, 244, 238, 0.78)";
       const textW = ctx.measureText(labelText).width;
       ctx.fillRect(sx - textW / 2 - 5, sy - fontSize / 2 - 2, textW + 10, fontSize + 4);
@@ -475,7 +438,7 @@ export function ConstellationGraph({
       }
       ctx.fillText(labelText, sx, sy);
     }
-  }, [layout, nodeByKey, size, camera, theme, hovered, hoveredClusterId, query]);
+  }, [layout, nodeById, size, camera, theme, hovered, hoveredCluster, query]);
 
   const hitTest = (clientX: number, clientY: number) => {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -497,7 +460,6 @@ export function ConstellationGraph({
 
     if (closest) return { node: closest, cluster: null, sx, sy };
 
-    // Hit-test topic cluster label area
     for (const c of layout.clusters) {
       const cx = c.cx * camera.scale + camera.tx;
       const cy = c.labelY * camera.scale + camera.ty;
@@ -509,7 +471,7 @@ export function ConstellationGraph({
   };
 
   return (
-    <div ref={containerRef} className="constellation-wrap" aria-label="Peta Konstelasi Knowledge Graph">
+    <div ref={containerRef} className="constellation-wrap" aria-label="Peta Konstelasi Global Knowledge Graph">
       <div className="constellation-controls">
         <input
           type="search"
@@ -517,7 +479,7 @@ export function ConstellationGraph({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Cari node konsep..."
-          aria-label="Cari konsep di seluruh Knowledge Graph"
+          aria-label="Cari konsep di seluruh Global Knowledge Graph"
           onKeyDown={(e) => {
             if (e.key === "Escape") setSearch("");
           }}
@@ -546,7 +508,7 @@ export function ConstellationGraph({
         style={{
           cursor: dragRef.current.active
             ? "grabbing"
-            : hovered || hoveredClusterId
+            : hovered || hoveredCluster
               ? "pointer"
               : "grab",
         }}
@@ -576,13 +538,13 @@ export function ConstellationGraph({
           const hit = hitTest(e.clientX, e.clientY);
           if (hit.node) {
             setHovered({ node: hit.node, sx: hit.sx, sy: hit.sy });
-            setHoveredClusterId(hit.node.topicId);
+            setHoveredCluster(hit.node.cluster);
           } else if (hit.cluster) {
             setHovered(null);
-            setHoveredClusterId(hit.cluster.topicId);
+            setHoveredCluster(hit.cluster.name);
           } else {
             setHovered(null);
-            setHoveredClusterId(null);
+            setHoveredCluster(null);
           }
         }}
         onMouseUp={(e) => {
@@ -591,15 +553,15 @@ export function ConstellationGraph({
           if (wasDrag) return;
           const hit = hitTest(e.clientX, e.clientY);
           if (hit.node) {
-            onSelectTopicNode(hit.node.topicId, hit.node.node.id);
+            onSelectNode(hit.node.node);
           } else if (hit.cluster) {
-            onSelectTopicNode(hit.cluster.topicId);
+            onSelectCluster(hit.cluster.name, hit.cluster.nodeIds);
           }
         }}
         onMouseLeave={() => {
           dragRef.current.active = false;
           setHovered(null);
-          setHoveredClusterId(null);
+          setHoveredCluster(null);
         }}
         onDoubleClick={fitCamera}
         onWheel={(e) => {
@@ -630,7 +592,7 @@ export function ConstellationGraph({
           }}
         >
           <div className="constellation-tooltip-top">
-            <span>{hovered.node.topicTitle}</span>
+            <span>{hovered.node.cluster}</span>
             <span>
               {STATUS_LABEL[hovered.node.node.status]}
               {hovered.node.node.isCrux ? " / CRUX" : ""}

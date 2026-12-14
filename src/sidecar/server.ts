@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { revealNextNode, slugify } from "../core/graph.ts";
+import { revealNextNodeInSlice, sliceGraphForSession, slugify } from "../core/graph.ts";
 import type { ChatMessage, GraphMode, Phase, SubjectType, TopicState } from "../core/types.ts";
 import { listAgyModels, runAgyTurn } from "./agy-runner.ts";
 import { HarnessMcpHandler } from "./mcp-server.ts";
@@ -16,11 +16,8 @@ const PORT = Number(process.env.PORT || 47821);
 
 const store = new VaultStore(DEFAULT_VAULT_DIR);
 
-// Active SSE subscribers per topicId
 const sseClients = new Map<string, Set<ServerResponse>>();
-// Active agy turn AbortControllers per topicId (one concurrent turn per topic)
 const activeRuns = new Map<string, AbortController>();
-// Pending UI override notice to attach to the next agy turn
 const pendingOverrideNotices = new Map<string, string[]>();
 
 function broadcast(topicId: string, event: string, payload: unknown): void {
@@ -89,135 +86,151 @@ function isShortPassiveReply(text: string): boolean {
   return false;
 }
 
-async function handleChatTurn(topicId: string, message: string): Promise<void> {
-  const topic = store.getTopic(topicId);
-  if (!topic) throw new Error("Topic not found");
+async function handleChatTurn(sessionId: string, message: string): Promise<void> {
+  const session = store.getSession(sessionId);
+  if (!session) throw new Error("Sesi tidak ditemukan");
 
-  if (activeRuns.has(topicId)) {
-    throw new Error("Masih ada respons agen yang sedang berjalan untuk topik ini.");
+  if (activeRuns.has(sessionId)) {
+    throw new Error("Masih ada respons agen yang sedang berjalan untuk sesi ini.");
   }
 
-  // Track passive streak in Map & Deepen so agent knows when to trigger a comprehension check.
-  if (topic.phase === "map_deepen") {
+  if (session.phase === "map_deepen") {
     if (isShortPassiveReply(message)) {
-      topic.passiveStreak += 1;
+      session.passiveStreak += 1;
     } else {
-      topic.passiveStreak = 0;
+      session.passiveStreak = 0;
     }
-    store.saveTopic(topic);
+    store.saveSession(session);
   }
 
   const userMsg: ChatMessage = {
     id: crypto.randomUUID(),
     role: "user",
     content: message,
-    phase: topic.phase,
+    phase: session.phase,
     createdAt: new Date().toISOString(),
   };
-  store.appendMessage(topicId, userMsg);
-  broadcast(topicId, "message", userMsg);
+  store.appendMessage(sessionId, userMsg);
+  broadcast(sessionId, "message", userMsg);
 
   const controller = new AbortController();
-  activeRuns.set(topicId, controller);
-  broadcast(topicId, "run_start", { topicId });
+  activeRuns.set(sessionId, controller);
+  broadcast(sessionId, "run_start", { topicId: sessionId });
 
-  const overrideNotice = consumeOverrideNotices(topicId);
-  const fullPrompt = buildTurnPrompt(topic, message, overrideNotice);
-  const effectiveModel = topic.model || store.loadSettings().defaultModel;
+  const hydratedBefore = store.getTopic(sessionId)!;
+  const globalGraph = store.getGraph();
+  const overrideNotice = consumeOverrideNotices(sessionId);
+  const fullPrompt = buildTurnPrompt(hydratedBefore, globalGraph, message, overrideNotice);
+  const effectiveModel = session.model || store.loadSettings().defaultModel;
 
-  // Run asynchronously; stream deltas over SSE.
   void (async () => {
     try {
       const result = await runAgyTurn({
         workspaceDir: RUNTIME_WORKSPACE,
-        topic,
+        topic: hydratedBefore,
         prompt: fullPrompt,
         model: effectiveModel,
         signal: controller.signal,
-        onDelta: (delta) => broadcast(topicId, "delta", { delta }),
-        onToolActivity: (activity) => broadcast(topicId, "tool", activity),
+        onDelta: (delta) => broadcast(sessionId, "delta", { delta }),
+        onToolActivity: (activity) => broadcast(sessionId, "tool", activity),
       });
 
-      // Reload latest state (MCP calls during the turn may have updated graph/phase/practice).
-      const latest = store.getTopic(topicId) ?? topic;
-      if (result.conversationId && latest.agyConversationId !== result.conversationId) {
-        latest.agyConversationId = result.conversationId;
-        store.saveTopic(latest);
+      const latestSession = store.getSession(sessionId) ?? session;
+      if (result.conversationId && latestSession.agyConversationId !== result.conversationId) {
+        latestSession.agyConversationId = result.conversationId;
+        store.saveSession(latestSession);
       }
 
+      const latestHydrated = store.getTopic(sessionId) ?? hydratedBefore;
       const assistantMsg: ChatMessage = {
         id: crypto.randomUUID(),
         role: "assistant",
         content: result.text || "(Tidak ada teks balasan dari agen.)",
-        phase: latest.phase,
+        phase: latestHydrated.phase,
         createdAt: new Date().toISOString(),
         toolEvents: result.toolEvents,
       };
-      store.appendMessage(topicId, assistantMsg);
-      broadcast(topicId, "done", { message: assistantMsg, topic: latest });
+      store.appendMessage(sessionId, assistantMsg);
+      broadcast(sessionId, "done", { message: assistantMsg, topic: latestHydrated });
     } catch (err) {
       const errorText = err instanceof Error ? err.message : String(err);
-      broadcast(topicId, "run_error", { error: errorText });
+      broadcast(sessionId, "run_error", { error: errorText });
     } finally {
-      activeRuns.delete(topicId);
+      activeRuns.delete(sessionId);
     }
   })();
 }
 
-function applyManualOverride(topic: TopicState, body: Record<string, unknown>): {
+function applyManualOverride(sessionId: string, body: Record<string, unknown>): {
   topic: TopicState;
   notice?: string;
   autoPrompt?: string;
 } {
+  const session = store.getSession(sessionId);
+  if (!session) throw new Error("Sesi tidak ditemukan");
+
   const action = String(body.action || "");
   const now = new Date().toISOString();
 
   switch (action) {
     case "set_phase": {
       const phase = String(body.phase || "") as Phase;
-      topic.phase = phase;
-      if (phase === "practice" || phase === "retain") topic.graphMode = "full";
-      if (phase === "map_deepen") topic.graphMode = "journey";
-      store.saveTopic(topic);
+      session.phase = phase;
+      if (phase === "practice" || phase === "retain") session.graphMode = "full";
+      if (phase === "map_deepen") session.graphMode = "journey";
+      store.saveSession(session);
       const notice = `User manually switched phase to "${phase}"`;
-      queueOverrideNotice(topic.id, notice);
-      return { topic, notice };
+      queueOverrideNotice(session.id, notice);
+      return { topic: store.getTopic(session.id)!, notice };
     }
 
     case "set_graph_mode": {
-      const mode = body.graphMode === "full" ? ("full" as GraphMode) : ("journey" as GraphMode);
-      topic.graphMode = mode;
-      store.saveTopic(topic);
-      return { topic };
+      session.graphMode = body.graphMode === "full" ? ("full" as GraphMode) : ("journey" as GraphMode);
+      store.saveSession(session);
+      return { topic: store.getTopic(session.id)! };
     }
 
     case "select_node": {
       const nodeId = slugify(String(body.nodeId || ""));
-      const node = topic.nodes.find((n) => n.id === nodeId);
-      if (!node) throw new Error("Node tidak ditemukan");
+      const graph = store.getGraph();
+      const node = graph.nodes.find((n) => n.id === nodeId);
+      if (!node) throw new Error("Node tidak ditemukan di Global Graph");
       node.revealed = true;
       if (node.status === "unseen") node.status = "in-progress";
+      if (!node.sessionIds.includes(session.id)) node.sessionIds.push(session.id);
       node.updatedAt = now;
-      topic.activeNodeId = node.id;
-      store.saveTopic(topic);
+      if (!session.focusNodeIds.includes(node.id)) session.focusNodeIds.push(node.id);
+      session.activeNodeId = node.id;
+      store.saveGraph(graph);
+      store.saveSession(session);
       const notice = `User selected node "${node.id}" (${node.title})`;
-      queueOverrideNotice(topic.id, notice);
-      return { topic, notice };
+      queueOverrideNotice(session.id, notice);
+      return { topic: store.getTopic(session.id)!, notice };
     }
 
     case "skip_node": {
-      const nodeId = slugify(String(body.nodeId || topic.activeNodeId || ""));
-      const node = topic.nodes.find((n) => n.id === nodeId);
+      const nodeId = slugify(String(body.nodeId || session.activeNodeId || ""));
+      const graph = store.getGraph();
+      const node = graph.nodes.find((n) => n.id === nodeId);
       if (!node) throw new Error("Node aktif tidak ditemukan untuk di-skip");
       node.status = "skipped";
       node.revealed = true;
       node.updatedAt = now;
-      const next = revealNextNode(topic);
-      store.saveTopic(topic);
+      const slice = sliceGraphForSession(graph, session);
+      const next = revealNextNodeInSlice(slice.nodes, slice.edges, node.id);
+      if (next) {
+        const nextGlobal = graph.nodes.find((n) => n.id === next.id)!;
+        nextGlobal.revealed = true;
+        if (nextGlobal.status === "unseen") nextGlobal.status = "in-progress";
+        nextGlobal.updatedAt = now;
+        session.activeNodeId = nextGlobal.id;
+      }
+      store.saveGraph(graph);
+      store.saveSession(session);
       const notice = `User skipped node "${node.id}" (${node.title})${next ? ` and moved to "${next.id}" (${next.title})` : ""}`;
-      queueOverrideNotice(topic.id, notice);
+      queueOverrideNotice(session.id, notice);
       return {
-        topic,
+        topic: store.getTopic(session.id)!,
         notice,
         autoPrompt: next
           ? `Aku sudah paham dan skip konsep "${node.title}". Langsung lanjut bahas "${next.title}".`
@@ -226,49 +239,64 @@ function applyManualOverride(topic: TopicState, body: Record<string, unknown>): 
     }
 
     case "deepdive_node": {
-      const nodeId = slugify(String(body.nodeId || topic.activeNodeId || ""));
-      const node = topic.nodes.find((n) => n.id === nodeId);
+      const nodeId = slugify(String(body.nodeId || session.activeNodeId || ""));
+      const graph = store.getGraph();
+      const node = graph.nodes.find((n) => n.id === nodeId);
       if (!node) throw new Error("Node tidak ditemukan");
       node.revealed = true;
       if (node.status === "unseen") node.status = "in-progress";
+      if (!node.sessionIds.includes(session.id)) node.sessionIds.push(session.id);
       node.updatedAt = now;
-      topic.activeNodeId = node.id;
-      topic.graphMode = "full";
-      store.saveTopic(topic);
+      if (!session.focusNodeIds.includes(node.id)) session.focusNodeIds.push(node.id);
+      session.activeNodeId = node.id;
+      session.graphMode = "full";
+      store.saveGraph(graph);
+      store.saveSession(session);
       const notice = `User requested deepdive on "${node.id}" (${node.title})`;
-      queueOverrideNotice(topic.id, notice);
+      queueOverrideNotice(session.id, notice);
       return {
-        topic,
+        topic: store.getTopic(session.id)!,
         notice,
         autoPrompt: `Ayo kita deepdive lebih dalam pada konsep "${node.title}" dan hubungannya dengan konsep lain di graph.`,
       };
     }
 
     case "reveal_next": {
-      const next = revealNextNode(topic);
+      const graph = store.getGraph();
+      const slice = sliceGraphForSession(graph, session);
+      const next = revealNextNodeInSlice(slice.nodes, slice.edges, session.activeNodeId);
       if (next) {
-        topic.phase = "map_deepen";
-        store.saveTopic(topic);
-        const notice = `User clicked reveal_next -> now focusing "${next.id}" (${next.title})`;
-        queueOverrideNotice(topic.id, notice);
+        const nextGlobal = graph.nodes.find((n) => n.id === next.id)!;
+        nextGlobal.revealed = true;
+        if (nextGlobal.status === "unseen") nextGlobal.status = "in-progress";
+        if (!nextGlobal.sessionIds.includes(session.id)) nextGlobal.sessionIds.push(session.id);
+        nextGlobal.updatedAt = now;
+        if (!session.focusNodeIds.includes(nextGlobal.id)) session.focusNodeIds.push(nextGlobal.id);
+        session.activeNodeId = nextGlobal.id;
+        session.phase = "map_deepen";
+        store.saveGraph(graph);
+        store.saveSession(session);
+        const notice = `User clicked reveal_next -> now focusing "${nextGlobal.id}" (${nextGlobal.title})`;
+        queueOverrideNotice(session.id, notice);
         return {
-          topic,
+          topic: store.getTopic(session.id)!,
           notice,
-          autoPrompt: `Lanjut buka dan jelaskan konsep berikutnya: "${next.title}".`,
+          autoPrompt: `Lanjut buka dan jelaskan konsep berikutnya: "${nextGlobal.title}".`,
         };
       }
-      return { topic };
+      return { topic: store.getTopic(session.id)! };
     }
 
     case "start_practice": {
-      topic.phase = "practice";
-      topic.graphMode = "full";
-      store.saveTopic(topic);
-      const activeNode = topic.nodes.find((n) => n.id === topic.activeNodeId);
+      session.phase = "practice";
+      session.graphMode = "full";
+      store.saveSession(session);
+      const graph = store.getGraph();
+      const activeNode = graph.nodes.find((n) => n.id === session.activeNodeId);
       const notice = `User clicked Start Practice${activeNode ? ` (focusing ${activeNode.id})` : ""}`;
-      queueOverrideNotice(topic.id, notice);
+      queueOverrideNotice(session.id, notice);
       return {
-        topic,
+        topic: store.getTopic(session.id)!,
         notice,
         autoPrompt: activeNode
           ? `Ayo masuk fase Lock-in Practice untuk menguji pemahamanku, mulai dari "${activeNode.title}".`
@@ -278,50 +306,52 @@ function applyManualOverride(topic: TopicState, body: Record<string, unknown>): 
 
     case "start_review_node": {
       const nodeId = slugify(String(body.nodeId || ""));
-      const node = topic.nodes.find((n) => n.id === nodeId);
+      const graph = store.getGraph();
+      const node = graph.nodes.find((n) => n.id === nodeId);
       if (!node) throw new Error("Node review tidak ditemukan");
-      topic.phase = "practice";
-      topic.graphMode = "full";
-      topic.activeNodeId = node.id;
-      store.saveTopic(topic);
+      session.phase = "practice";
+      session.graphMode = "full";
+      session.activeNodeId = node.id;
+      if (!session.focusNodeIds.includes(node.id)) session.focusNodeIds.push(node.id);
+      store.saveSession(session);
       const notice = `User opened Spaced Recall review for due node "${node.id}" (${node.title}, recallStage=${node.recallStage})`;
-      queueOverrideNotice(topic.id, notice);
+      queueOverrideNotice(session.id, notice);
       return {
-        topic,
+        topic: store.getTopic(session.id)!,
         notice,
         autoPrompt: `Waktunya Spaced Recall untuk konsep "${node.title}". Berikan satu tantangan Practice baru (jangan beri tahu jawabannya) untuk mengecek apakah pemahamanku masih kuat.`,
       };
     }
 
     case "reveal_hint": {
-      if (topic.practice && topic.practice.hintsRevealed < topic.practice.hints.length) {
-        topic.practice.hintsRevealed += 1;
-        store.saveTopic(topic);
+      if (session.practice && session.practice.hintsRevealed < session.practice.hints.length) {
+        session.practice.hintsRevealed += 1;
+        store.saveSession(session);
       }
-      return { topic };
+      return { topic: store.getTopic(session.id)! };
     }
 
     case "set_model": {
-      topic.model = typeof body.model === "string" && body.model ? body.model : null;
-      store.saveTopic(topic);
-      return { topic };
+      session.model = typeof body.model === "string" && body.model ? body.model : null;
+      store.saveSession(session);
+      return { topic: store.getTopic(session.id)! };
     }
 
     case "add_attachment": {
       const filePath = String(body.path || "").trim();
-      if (filePath && !topic.attachments.includes(filePath)) {
-        topic.attachments.push(filePath);
-        store.saveTopic(topic);
-        queueOverrideNotice(topic.id, `User attached local source: ${filePath}`);
+      if (filePath && !session.attachments.includes(filePath)) {
+        session.attachments.push(filePath);
+        store.saveSession(session);
+        queueOverrideNotice(session.id, `User attached local source: ${filePath}`);
       }
-      return { topic };
+      return { topic: store.getTopic(session.id)! };
     }
 
     case "remove_attachment": {
       const filePath = String(body.path || "").trim();
-      topic.attachments = topic.attachments.filter((p) => p !== filePath);
-      store.saveTopic(topic);
-      return { topic };
+      session.attachments = session.attachments.filter((p) => p !== filePath);
+      store.saveSession(session);
+      return { topic: store.getTopic(session.id)! };
     }
 
     default:
@@ -341,20 +371,17 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://127.0.0.1:${PORT}`);
     const pathname = url.pathname;
 
-    // 1. Streamable HTTP MCP endpoint for agy
     if (pathname === "/mcp") {
       const rawBody = await readBody(req);
       await mcpHandler.handleHttp(req, res, rawBody);
       return;
     }
 
-    // 2. Health check
     if (req.method === "GET" && pathname === "/api/health") {
       sendJson(res, 200, { ok: true, port: PORT, vaultDir: store.getVaultDir() });
       return;
     }
 
-    // 3. Settings
     if (req.method === "GET" && pathname === "/api/settings") {
       sendJson(res, 200, store.loadSettings());
       return;
@@ -370,7 +397,6 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // 4. Models from agy CLI
     if (req.method === "GET" && pathname === "/api/models") {
       const refresh = url.searchParams.get("refresh") === "1";
       const models = await listAgyModels(refresh);
@@ -378,27 +404,23 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // 5. Due Spaced Recall items
     if (req.method === "GET" && pathname === "/api/due") {
       sendJson(res, 200, { items: store.getDueReviews() });
       return;
     }
 
-    // 5b. Full cross-topic Knowledge Graph for Home constellation view
+    // Unified Global Knowledge Graph for Home Constellation view
     if (req.method === "GET" && pathname === "/api/graph") {
-      const topics = store.listTopics().map((t) => ({
-        id: t.id,
-        title: t.title,
-        phase: t.phase,
-        updatedAt: t.updatedAt,
-        nodes: t.nodes,
-        edges: t.edges,
+      const graph = store.getGraph();
+      const sessions = store.listSessions().map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updatedAt,
       }));
-      sendJson(res, 200, { topics });
+      sendJson(res, 200, { graph, sessions });
       return;
     }
 
-    // 6. Topics collection
     if (req.method === "GET" && pathname === "/api/topics") {
       sendJson(res, 200, { topics: store.listTopicSummaries() });
       return;
@@ -408,7 +430,7 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
       const title = String(body.title || "").trim();
       if (!title) {
-        sendJson(res, 400, { error: "Judul topik wajib diisi." });
+        sendJson(res, 400, { error: "Judul sesi wajib diisi." });
         return;
       }
       const subjectType: SubjectType =
@@ -416,18 +438,26 @@ const server = http.createServer(async (req, res) => {
           ? body.subjectType
           : "auto";
       const attachments = Array.isArray(body.attachments) ? body.attachments.map(String) : [];
+      const focusNodeIds = Array.isArray(body.focusNodeIds)
+        ? body.focusNodeIds.map((x) => slugify(String(x)))
+        : [];
+      const activeNodeId =
+        typeof body.activeNodeId === "string" && body.activeNodeId
+          ? slugify(body.activeNodeId)
+          : null;
       const topic = store.createTopic({
         title,
         goal: typeof body.goal === "string" ? body.goal : "",
         subjectType,
         attachments,
         model: typeof body.model === "string" ? body.model : null,
+        focusNodeIds,
+        activeNodeId,
       });
       sendJson(res, 201, { topic });
       return;
     }
 
-    // 7. Topic-scoped routes: /api/topics/:id[/...]
     const topicMatch = pathname.match(/^\/api\/topics\/([^/]+)(?:\/(.+))?$/);
     if (topicMatch) {
       const topicId = decodeURIComponent(topicMatch[1]);
@@ -436,7 +466,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "GET" && !sub) {
         const topic = store.getTopic(topicId);
         if (!topic) {
-          sendJson(res, 404, { error: "Topik tidak ditemukan." });
+          sendJson(res, 404, { error: "Sesi tidak ditemukan." });
           return;
         }
         sendJson(res, 200, {
@@ -498,16 +528,10 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (req.method === "POST" && sub === "override") {
-        const topic = store.getTopic(topicId);
-        if (!topic) {
-          sendJson(res, 404, { error: "Topik tidak ditemukan." });
-          return;
-        }
         const body = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
-        const result = applyManualOverride(topic, body);
+        const result = applyManualOverride(topicId, body);
         broadcast(topicId, "state", { topic: result.topic, reason: result.notice ?? "manual" });
 
-        // Optionally trigger an immediate agent turn when user clicks Skip / Deepdive / Start Practice.
         if (body.triggerAgent === true && result.autoPrompt && !activeRuns.has(topicId)) {
           await handleChatTurn(topicId, result.autoPrompt);
         }

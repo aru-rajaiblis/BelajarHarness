@@ -93,9 +93,9 @@ export function Sidebar({
               )}
             </section>
 
-            <section aria-label="Daftar Topik">
+            <section aria-label="Daftar Sesi Belajar">
               <div className="rail-section-label">
-                <span>Topik di Vault</span>
+                <span>Sesi Belajar</span>
                 <span>{topics.length}</span>
               </div>
               {loading ? (
