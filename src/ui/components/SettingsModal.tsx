@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AgyModelInfo, AppSettings } from "../../core/types.ts";
+import { Select } from "./Select.tsx";
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -41,6 +42,11 @@ export function SettingsModal({
     }
   };
 
+  const modelOptions =
+    models.length > 0
+      ? models.map((m) => ({ value: m.id, label: m.label }))
+      : [{ value: defaultModel, label: defaultModel }];
+
   return (
     <div
       className="modal-backdrop"
@@ -61,18 +67,15 @@ export function SettingsModal({
 
         <div className="field">
           <label htmlFor="settings-model">Model Default (agy CLI)</label>
-          <div style={{ display: "flex", gap: "8px" }}>
-            <select
-              id="settings-model"
-              value={defaultModel}
-              onChange={(e) => setDefaultModel(e.target.value)}
-            >
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Select
+                id="settings-model"
+                value={defaultModel}
+                options={modelOptions}
+                onChange={setDefaultModel}
+              />
+            </div>
             <button
               type="button"
               className="btn-secondary"
@@ -103,14 +106,15 @@ export function SettingsModal({
 
         <div className="field">
           <label htmlFor="settings-theme">Tema Tampilan</label>
-          <select
+          <Select
             id="settings-theme"
             value={theme}
-            onChange={(e) => setTheme(e.target.value as "light" | "dark")}
-          >
-            <option value="dark">Gelap (Obsidian Slate)</option>
-            <option value="light">Terang (Warm Paper)</option>
-          </select>
+            options={[
+              { value: "dark", label: "Gelap (Obsidian Slate)" },
+              { value: "light", label: "Terang (Warm Paper)" },
+            ]}
+            onChange={(v) => setTheme(v as "light" | "dark")}
+          />
         </div>
 
         <div className="modal-footer">

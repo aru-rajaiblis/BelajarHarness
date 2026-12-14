@@ -6,18 +6,31 @@ import type {
   DueReviewItem,
   GraphMode,
   Phase,
-  SubjectType,
   ToolActivity,
   TopicState,
   TopicSummary,
 } from "../core/types.ts";
-import { API_BASE, api } from "./api.ts";
+import { API_BASE, api, pickLocalPath } from "./api.ts";
 import { ChatPanel } from "./components/ChatPanel.tsx";
 import { GraphPanel } from "./components/GraphPanel.tsx";
-import { NewTopicModal } from "./components/NewTopicModal.tsx";
 import { PhaseBar } from "./components/PhaseBar.tsx";
+import { Select } from "./components/Select.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
+
+function deriveTopicTitle(firstMessage: string): string {
+  const firstLine = firstMessage.trim().split(/\r?\n/)[0] || "Topik Belajar";
+  const stripped = firstLine
+    .replace(
+      /^(tolong\s+)?(ajarin|ajarkan|jelasin|jelaskan|bantu\s+belajar|mau\s+belajar|ingin\s+belajar|belajar)\s+(aku\s+|saya\s+|tentang\s+|soal\s+)?/i,
+      "",
+    )
+    .replace(/[?!.]+$/, "")
+    .trim();
+  const base = stripped || firstLine;
+  const clipped = base.length > 64 ? `${base.slice(0, 61).trim()}...` : base;
+  return clipped.charAt(0).toUpperCase() + clipped.slice(1);
+}
 
 export function App() {
   const [settings, setSettings] = useState<AppSettings>({
@@ -40,7 +53,14 @@ export function App() {
   const [liveTools, setLiveTools] = useState<ToolActivity[]>([]);
   const [chatError, setChatError] = useState<string | null>(null);
 
-  const [showNewModal, setShowNewModal] = useState(false);
+  // Draft new-chat state (no modal — type directly like a normal LLM chat)
+  const [draftText, setDraftText] = useState("");
+  const [draftAttachments, setDraftAttachments] = useState<string[]>([]);
+  const [draftModel, setDraftModel] = useState<string | null>(null);
+  const [draftPathInputOpen, setDraftPathInputOpen] = useState(false);
+  const [draftManualPath, setDraftManualPath] = useState("");
+  const [startingDraft, setStartingDraft] = useState(false);
+
   const [showSettings, setShowSettings] = useState(false);
 
   const refreshSidebar = useCallback(async () => {
@@ -67,9 +87,6 @@ export function App() {
         setModels(mRes.models);
         setTopics(tRes.topics);
         setDueItems(dRes.items);
-        if (tRes.topics.length > 0) {
-          setActiveTopicId((prev) => prev ?? tRes.topics[0].id);
-        }
         setBootError(null);
       } catch (err) {
         if (!active) return;
@@ -191,28 +208,42 @@ export function App() {
     await refreshSidebar();
   };
 
-  const handleCreateTopic = async (payload: {
-    title: string;
-    goal: string;
-    subjectType: SubjectType;
-    attachments: string[];
-    model: string;
-    autoStart: boolean;
-  }) => {
-    const { topic: created } = await api.createTopic(payload);
-    await refreshSidebar();
-    setActiveTopicId(created.id);
-    setTopic(created);
-    setMessages([]);
-    setShowNewModal(false);
-
-    if (payload.autoStart) {
-      const goalSuffix = payload.goal ? ` Tujuanku: ${payload.goal}.` : "";
-      await api.sendChat(
-        created.id,
-        `Mulai fase Orient untuk topik "${created.title}".${goalSuffix} Beri peta besarnya dulu (apa ini, masalah apa yang dipecahkan, dan bedanya dengan konsep terkait), lalu susun peta konsep awalnya.`,
-      );
+  const handleStartFromDraft = async () => {
+    const text = draftText.trim();
+    if (!text || startingDraft) return;
+    setStartingDraft(true);
+    setChatError(null);
+    try {
+      const selectedModel = draftModel || settings.defaultModel;
+      const { topic: created } = await api.createTopic({
+        title: deriveTopicTitle(text),
+        subjectType: "auto",
+        attachments: draftAttachments,
+        model: selectedModel,
+      });
+      setDraftText("");
+      setDraftAttachments([]);
+      setDraftPathInputOpen(false);
+      setDraftManualPath("");
+      await refreshSidebar();
+      setActiveTopicId(created.id);
+      setTopic(created);
+      setMessages([]);
+      await api.sendChat(created.id, text);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStartingDraft(false);
     }
+  };
+
+  const handleDraftAttach = async (directory: boolean) => {
+    const picked = await pickLocalPath(directory);
+    if (picked) {
+      setDraftAttachments((prev) => (prev.includes(picked) ? prev : [...prev, picked]));
+      return;
+    }
+    setDraftPathInputOpen(true);
   };
 
   const handleDeleteTopic = async (id: string) => {
@@ -260,6 +291,11 @@ export function App() {
     }
   };
 
+  const modelOptions =
+    models.length > 0
+      ? models.map((m) => ({ value: m.id, label: m.label }))
+      : [{ value: settings.defaultModel, label: settings.defaultModel }];
+
   return (
     <div className={`app-shell ${railCollapsed ? "rail-collapsed" : ""}`}>
       <Sidebar
@@ -273,7 +309,10 @@ export function App() {
         onSelectTopic={(id) => setActiveTopicId(id)}
         onDeleteTopic={handleDeleteTopic}
         onStartDueReview={handleStartDueReview}
-        onOpenNewTopic={() => setShowNewModal(true)}
+        onOpenNewTopic={() => {
+          setActiveTopicId(null);
+          setChatError(null);
+        }}
         onToggleTheme={handleToggleTheme}
         onOpenSettings={() => setShowSettings(true)}
       />
@@ -289,24 +328,169 @@ export function App() {
         )}
 
         {!topic ? (
-          <div className="empty-pane">
-            <h1>BelajarHarness</h1>
-            <p>
-              Mulai dari peta besar, eksplorasi bebas tanpa ujian mendadak, buka konsep bertahap, lalu kunci
-              pemahaman lewat Practice dan Spaced Recall yang langsung tersimpan ke Vault Obsidian.
-            </p>
-            <div style={{ display: "flex", gap: "10px", marginTop: "6px" }}>
-              <button
-                type="button"
-                className="btn-primary"
-                style={{ width: "auto" }}
-                onClick={() => setShowNewModal(true)}
-              >
-                Mulai Topik Belajar Pertama
-              </button>
-              <button type="button" className="btn-secondary" onClick={() => setShowSettings(true)}>
-                Pilih Model agy
-              </button>
+          <div className="draft-chat-view">
+            {railCollapsed && (
+              <div className="draft-topbar">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setRailCollapsed(false)}
+                  aria-label="Buka sidebar topik"
+                >
+                  =
+                </button>
+              </div>
+            )}
+
+            <div className="draft-center">
+              <div className="draft-heading">
+                <h1>Mau belajar apa hari ini?</h1>
+                <p>
+                  Langsung ketik topik atau pertanyaanmu. Agen mulai dari peta besar, memetakan pemahaman di
+                  belakang layar, dan menyimpannya ke Vault Obsidian.
+                </p>
+              </div>
+
+              {chatError && (
+                <div className="error-banner" style={{ margin: 0 }} role="alert">
+                  <span>{chatError}</span>
+                  <button type="button" className="btn-ghost" onClick={() => setChatError(null)}>
+                    Tutup
+                  </button>
+                </div>
+              )}
+
+              <div className="draft-composer-card">
+                {draftAttachments.length > 0 && (
+                  <div className="attachments-row">
+                    {draftAttachments.map((filePath) => (
+                      <span key={filePath} className="attachment-chip" title={filePath}>
+                        <span>{filePath.split("/").pop() || filePath}</span>
+                        <button
+                          type="button"
+                          aria-label={`Hapus lampiran ${filePath}`}
+                          onClick={() =>
+                            setDraftAttachments((prev) => prev.filter((p) => p !== filePath))
+                          }
+                        >
+                          x
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {draftPathInputOpen && (
+                  <div style={{ display: "flex", gap: "6px", marginBottom: "8px" }}>
+                    <input
+                      type="text"
+                      value={draftManualPath}
+                      onChange={(e) => setDraftManualPath(e.target.value)}
+                      placeholder="/path/ke/file.pdf atau /mnt/workspace/repo"
+                      aria-label="Path file atau folder lokal"
+                      style={{
+                        flex: 1,
+                        padding: "7px 10px",
+                        borderRadius: "var(--radius-sm)",
+                        border: "1px solid var(--border-strong)",
+                        background: "var(--bg-app)",
+                        fontSize: "12.5px",
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const p = draftManualPath.trim();
+                          if (p && !draftAttachments.includes(p)) {
+                            setDraftAttachments((prev) => [...prev, p]);
+                          }
+                          setDraftManualPath("");
+                          setDraftPathInputOpen(false);
+                        } else if (e.key === "Escape") {
+                          setDraftPathInputOpen(false);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        const p = draftManualPath.trim();
+                        if (p && !draftAttachments.includes(p)) {
+                          setDraftAttachments((prev) => [...prev, p]);
+                        }
+                        setDraftManualPath("");
+                        setDraftPathInputOpen(false);
+                      }}
+                    >
+                      Tambah
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => setDraftPathInputOpen(false)}
+                    >
+                      Batal
+                    </button>
+                  </div>
+                )}
+
+                <textarea
+                  className="draft-textarea"
+                  autoFocus
+                  rows={3}
+                  disabled={startingDraft}
+                  value={draftText}
+                  onChange={(e) => setDraftText(e.target.value)}
+                  placeholder="Tulis topik atau pertanyaan pertama di sini... (Enter untuk kirim, Shift+Enter baris baru)"
+                  aria-label="Pesan belajar pertama"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleStartFromDraft();
+                    }
+                  }}
+                />
+
+                <div className="draft-composer-bar">
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={startingDraft}
+                      onClick={() => void handleDraftAttach(false)}
+                    >
+                      + File
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={startingDraft}
+                      onClick={() => void handleDraftAttach(true)}
+                    >
+                      + Folder
+                    </button>
+                    <div style={{ width: "220px" }}>
+                      <Select
+                        compact
+                        ariaLabel="Pilih model agy"
+                        value={draftModel || settings.defaultModel}
+                        options={modelOptions}
+                        onChange={(m) => setDraftModel(m)}
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ width: "auto", minWidth: "96px" }}
+                    disabled={startingDraft || !draftText.trim()}
+                    onClick={() => void handleStartFromDraft()}
+                  >
+                    {startingDraft ? "Memulai..." : "Kirim"}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         ) : (
@@ -324,7 +508,16 @@ export function App() {
                   </button>
                 )}
                 <h1 className="topbar-title">{topic.title}</h1>
-                <span className="topbar-model">{topic.model || settings.defaultModel}</span>
+                <div style={{ width: "210px" }}>
+                  <Select
+                    compact
+                    ariaLabel="Ganti model agy untuk sesi ini"
+                    disabled={running}
+                    value={topic.model || settings.defaultModel}
+                    options={modelOptions}
+                    onChange={(model) => void handleOverride({ action: "set_model", model })}
+                  />
+                </div>
               </div>
 
               <PhaseBar
@@ -371,15 +564,6 @@ export function App() {
           </>
         )}
       </main>
-
-      {showNewModal && (
-        <NewTopicModal
-          models={models}
-          defaultModel={settings.defaultModel}
-          onClose={() => setShowNewModal(false)}
-          onCreate={handleCreateTopic}
-        />
-      )}
 
       {showSettings && (
         <SettingsModal

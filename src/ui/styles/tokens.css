@@ -1017,6 +1017,179 @@ select option {
   margin-top: 6px;
 }
 
+/* Custom Theme-Synced Select (immune to Linux GTK white native select backgrounds) */
+.custom-select {
+  position: relative;
+  width: 100%;
+}
+
+.custom-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.custom-select.compact .custom-select-trigger {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 12px;
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+}
+
+.custom-select-trigger:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.custom-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.custom-select-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  z-index: 80;
+}
+
+.custom-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+}
+
+.custom-select.compact .custom-select-option {
+  font-size: 12px;
+  padding: 6px 8px;
+}
+
+.custom-select-option:hover {
+  background: var(--bg-subtle);
+}
+
+.custom-select-option.selected {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.custom-select-check {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+/* Direct New-Chat Draft View */
+.draft-chat-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-app);
+}
+
+.draft-topbar {
+  padding: 12px 16px 0;
+}
+
+.draft-center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+  width: 100%;
+  max-width: 740px;
+  margin: 0 auto;
+  padding: 24px 24px 64px;
+}
+
+.draft-heading h1 {
+  margin: 0 0 6px;
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.draft-heading p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14.5px;
+  max-width: 58ch;
+}
+
+.draft-composer-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.draft-textarea {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 15px;
+  line-height: 1.55;
+  resize: none;
+  padding: 2px 0;
+}
+
+.draft-textarea:focus-visible {
+  box-shadow: none;
+}
+
+.draft-composer-card:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.draft-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
 /* Responsive breakpoint for narrower windows */
 @media (max-width: 960px) {
   .app-shell {

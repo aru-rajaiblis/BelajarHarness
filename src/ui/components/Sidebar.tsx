@@ -59,7 +59,7 @@ export function Sidebar({
         <>
           <div className="rail-actions">
             <button type="button" className="btn-primary" onClick={onOpenNewTopic}>
-              + Topik Belajar Baru
+              + Sesi Belajar Baru
             </button>
           </div>
 
@@ -104,7 +104,7 @@ export function Sidebar({
                 </p>
               ) : topics.length === 0 ? (
                 <p style={{ margin: "4px 8px", fontSize: "12.5px", color: "var(--text-muted)" }}>
-                  Folder 008 - LearnHarness masih kosong. Klik tombol di atas untuk mulai topik pertama.
+                  Belum ada riwayat topik. Mulai langsung dengan mengetik di layar chat.
                 </p>
               ) : (
                 <div className="topic-list">
