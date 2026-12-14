@@ -33,3 +33,11 @@ pnpm typecheck
 pnpm test
 pnpm build:ui
 ```
+
+## Kredit & Inspirasi
+
+Konsep *agent harness* untuk belajar mendalam (*keep the struggle, hand off everything around it*) terinspirasi dari:
+
+- **YouTube:** [Agent Harness for Learning Things — Eero Alvar](https://youtu.be/nfTDljFG2g0?si=vRACRI8KjJj34Hvp)
+- **Referensi Open-Source:** [`amosblomqvist/learnharness`](https://github.com/amosblomqvist/learnharness) ([learnharness.ai](https://learnharness.ai))
+
