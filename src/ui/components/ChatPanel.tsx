@@ -121,12 +121,6 @@ export function ChatPanel({
 
           {messages.map((msg) => (
             <article key={msg.id} className={`message-card ${msg.role}`}>
-              <div className="message-meta">
-                <span>{msg.role === "user" ? "Kamu" : "Tutor"}</span>
-                <span>/</span>
-                <span>{PHASE_META[msg.phase]?.shortLabel ?? msg.phase}</span>
-              </div>
-
               {msg.toolEvents && msg.toolEvents.length > 0 && (
                 <div className="tool-pills">
                   {msg.toolEvents.map((t, i) => (
@@ -145,9 +139,6 @@ export function ChatPanel({
 
           {running && (
             <article className="message-card assistant" aria-live="polite">
-              <div className="message-meta">
-                <span>Tutor sedang menyusun respons...</span>
-              </div>
               {liveTools.length > 0 && (
                 <div className="tool-pills">
                   {liveTools.map((t, i) => (
