@@ -1,8 +1,8 @@
 import dagre from "@dagrejs/dagre";
 import {
-  Background,
   Controls,
   Handle,
+  MarkerType,
   Position,
   ReactFlow,
   type Edge,
@@ -31,21 +31,28 @@ const STATUS_STYLE: Record<NodeStatus, { label: string; fg: string; bg: string }
 function ConceptFlowNode({ data }: NodeProps<Node<ConceptFlowData>>) {
   const { concept, visibility, isActive } = data;
   const st = STATUS_STYLE[concept.status];
+  const isFrontier = visibility === "frontier";
   return (
     <div
-      className={`concept-node ${visibility === "frontier" ? "frontier" : ""} ${
+      className={`concept-node ${isFrontier ? "frontier" : ""} ${
         isActive ? "active-focus" : ""
       }`}
     >
-      <Handle type="target" position={Position.Top} style={{ background: "var(--border-strong)" }} />
+      <Handle type="target" position={Position.Top} className="concept-handle" />
       <div className="concept-node-head">
-        <span className="concept-status-tag" style={{ color: st.fg, background: st.bg }}>
-          {visibility === "frontier" ? "Berikutnya" : st.label}
+        <span className="concept-status-inline">
+          <span
+            className="concept-status-dot"
+            style={{ background: isFrontier ? "var(--text-muted)" : st.fg }}
+          />
+          <span style={{ color: isFrontier ? "var(--text-muted)" : st.fg }}>
+            {isFrontier ? "Berikutnya" : st.label}
+          </span>
         </span>
         {concept.isCrux && <span className="concept-crux-tag">CRUX</span>}
       </div>
       <div className="concept-node-title">{concept.title}</div>
-      <Handle type="source" position={Position.Bottom} style={{ background: "var(--border-strong)" }} />
+      <Handle type="source" position={Position.Bottom} className="concept-handle" />
     </div>
   );
 }
@@ -59,10 +66,10 @@ function layoutNodes(
 ): { flowNodes: Node<ConceptFlowData>[]; flowEdges: Edge[] } {
   const g = new dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
-  g.setGraph({ rankdir: "TB", nodesep: 42, ranksep: 64, marginx: 24, marginy: 24 });
+  g.setGraph({ rankdir: "TB", nodesep: 56, ranksep: 96, marginx: 32, marginy: 32 });
 
   for (const n of nodes) {
-    g.setNode(n.id, { width: 210, height: 74 });
+    g.setNode(n.id, { width: 244, height: 78 });
   }
   for (const e of edges) {
     g.setEdge(e.source, e.target);
@@ -74,7 +81,7 @@ function layoutNodes(
     return {
       id: n.id,
       type: "concept",
-      position: { x: (pos?.x ?? 0) - 105, y: (pos?.y ?? 0) - 37 },
+      position: { x: (pos?.x ?? 0) - 122, y: (pos?.y ?? 0) - 39 },
       data: {
         concept: n,
         visibility: n.visibility,
@@ -87,9 +94,27 @@ function layoutNodes(
     id: e.id,
     source: e.source,
     target: e.target,
+    type: "smoothstep",
     label: e.label,
-    style: { stroke: "var(--border-strong)", strokeWidth: 1.5 },
-    labelStyle: { fill: "var(--text-muted)", fontSize: 11 },
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      width: 14,
+      height: 14,
+      color: "var(--border-strong)",
+    },
+    style: { stroke: "var(--border-strong)", strokeWidth: 1.4 },
+    labelBgPadding: [8, 4],
+    labelBgBorderRadius: 6,
+    labelBgStyle: {
+      fill: "var(--bg-surface)",
+      stroke: "var(--border-subtle)",
+      strokeWidth: 1,
+    },
+    labelStyle: {
+      fill: "var(--text-secondary)",
+      fontSize: 11,
+      fontWeight: 500,
+    },
   }));
 
   return { flowNodes, flowEdges };
@@ -175,11 +200,12 @@ export function GraphPanel({
             edges={flowEdges}
             nodeTypes={NODE_TYPES}
             fitView
-            fitViewOptions={{ padding: 0.24 }}
+            fitViewOptions={{ padding: 0.28 }}
+            nodesDraggable={false}
+            nodesConnectable={false}
             onNodeClick={(_, node) => setInspectedId(node.id)}
             proOptions={{ hideAttribution: true }}
           >
-            <Background gap={28} size={1} color="var(--border-subtle)" />
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
