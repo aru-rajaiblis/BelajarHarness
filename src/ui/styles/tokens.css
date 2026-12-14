@@ -769,10 +769,7 @@ select {
 .prose p:has(> .katex:only-child) {
   display: block;
   margin: 1.1em 0;
-  padding: 14px 18px;
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  padding: 4px 0;
   text-align: center;
   overflow-x: auto;
   overflow-y: hidden;
