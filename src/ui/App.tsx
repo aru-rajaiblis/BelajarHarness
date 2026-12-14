@@ -9,9 +9,10 @@ import type {
   TopicState,
   TopicSummary,
 } from "../core/types.ts";
-import { API_BASE, api } from "./api.ts";
+import { API_BASE, api, type GraphTopicPayload } from "./api.ts";
 import { ChatComposer } from "./components/ChatComposer.tsx";
 import { ChatPanel } from "./components/ChatPanel.tsx";
+import { ConstellationGraph } from "./components/ConstellationGraph.tsx";
 import { GraphPanel } from "./components/GraphPanel.tsx";
 import { SettingsModal, type ChatWidthPreset } from "./components/SettingsModal.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
@@ -54,6 +55,7 @@ export function App() {
   });
   const [models, setModels] = useState<AgyModelInfo[]>([]);
   const [topics, setTopics] = useState<TopicSummary[]>([]);
+  const [graphTopics, setGraphTopics] = useState<GraphTopicPayload[]>([]);
   const [dueItems, setDueItems] = useState<DueReviewItem[]>([]);
   const [loadingSidebar, setLoadingSidebar] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -115,9 +117,14 @@ export function App() {
   }, [resizingSplit]);
 
   const refreshSidebar = useCallback(async () => {
-    const [tRes, dRes] = await Promise.all([api.listTopics(), api.listDue()]);
+    const [tRes, dRes, gRes] = await Promise.all([
+      api.listTopics(),
+      api.listDue(),
+      api.getVaultGraph(),
+    ]);
     setTopics(tRes.topics);
     setDueItems(dRes.items);
+    setGraphTopics(gRes.topics);
   }, []);
 
   // Boot: load settings, models, topics, and due reviews
@@ -126,11 +133,12 @@ export function App() {
     (async () => {
       try {
         setLoadingSidebar(true);
-        const [s, mRes, tRes, dRes] = await Promise.all([
+        const [s, mRes, tRes, dRes, gRes] = await Promise.all([
           api.getSettings(),
           api.listModels(),
           api.listTopics(),
           api.listDue(),
+          api.getVaultGraph(),
         ]);
         if (!active) return;
         setSettings(s);
@@ -138,6 +146,7 @@ export function App() {
         setModels(mRes.models);
         setTopics(tRes.topics);
         setDueItems(dRes.items);
+        setGraphTopics(gRes.topics);
         setBootError(null);
       } catch (err) {
         if (!active) return;
@@ -330,6 +339,23 @@ export function App() {
     }
   };
 
+  const handleSelectConstellationNode = async (topicId: string, nodeId?: string) => {
+    setActiveTopicId(topicId);
+    if (nodeId) {
+      try {
+        const { topic: updated } = await api.override(topicId, {
+          action: "select_node",
+          nodeId,
+        });
+        setTopic(updated);
+      } catch {
+        // Opening topic still succeeds even if node focus fails.
+      }
+    }
+  };
+
+  const hasConstellation = graphTopics.some((t) => t.nodes.length > 0);
+
   const modelOptions =
     models.length > 0
       ? models.map((m) => ({ value: m.id, label: m.label }))
@@ -370,43 +396,81 @@ export function App() {
         )}
 
         {!topic ? (
-          <div className="draft-chat-view">
-            <div className="draft-center">
-              <div className="draft-heading">
-                <h1>Mau belajar apa hari ini?</h1>
-                <p>
-                  Langsung ketik topik atau pertanyaanmu. Agen mulai dari peta besar, memetakan pemahaman di
-                  belakang layar, dan menyimpannya ke Vault Obsidian.
-                </p>
-              </div>
-
-              {chatError && (
-                <div className="error-banner" style={{ margin: 0 }} role="alert">
-                  <span>{chatError}</span>
-                  <button type="button" className="btn-ghost" onClick={() => setChatError(null)}>
-                    Tutup
-                  </button>
-                </div>
-              )}
-
-              <ChatComposer
-                autoFocus
-                placeholder="Tulis topik atau pertanyaan pertama..."
-                disabled={startingDraft}
-                attachments={draftAttachments}
-                model={draftModel || settings.defaultModel}
-                modelOptions={modelOptions}
-                onSend={(text) => void handleStartFromDraft(text)}
-                onAddAttachment={(p) =>
-                  setDraftAttachments((prev) => (prev.includes(p) ? prev : [...prev, p]))
-                }
-                onRemoveAttachment={(p) =>
-                  setDraftAttachments((prev) => prev.filter((x) => x !== p))
-                }
-                onChangeModel={(m) => setDraftModel(m)}
+          hasConstellation ? (
+            <div className="home-constellation-view">
+              <ConstellationGraph
+                topics={graphTopics}
+                theme={settings.theme}
+                onSelectTopicNode={(tid, nid) => void handleSelectConstellationNode(tid, nid)}
               />
+
+              <div className="home-constellation-composer">
+                {chatError && (
+                  <div className="error-banner" style={{ margin: "0 0 10px" }} role="alert">
+                    <span>{chatError}</span>
+                    <button type="button" className="btn-ghost" onClick={() => setChatError(null)}>
+                      Tutup
+                    </button>
+                  </div>
+                )}
+
+                <ChatComposer
+                  autoFocus
+                  placeholder="Mau belajar apa?"
+                  disabled={startingDraft}
+                  attachments={draftAttachments}
+                  model={draftModel || settings.defaultModel}
+                  modelOptions={modelOptions}
+                  onSend={(text) => void handleStartFromDraft(text)}
+                  onAddAttachment={(p) =>
+                    setDraftAttachments((prev) => (prev.includes(p) ? prev : [...prev, p]))
+                  }
+                  onRemoveAttachment={(p) =>
+                    setDraftAttachments((prev) => prev.filter((x) => x !== p))
+                  }
+                  onChangeModel={(m) => setDraftModel(m)}
+                />
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="draft-chat-view">
+              <div className="draft-center">
+                <div className="draft-heading">
+                  <h1>Mau belajar apa hari ini?</h1>
+                  <p>
+                    Langsung ketik topik atau pertanyaanmu. Peta konstelasi pengetahuanmu akan tumbuh di
+                    halaman ini dan tersimpan otomatis ke Vault Obsidian.
+                  </p>
+                </div>
+
+                {chatError && (
+                  <div className="error-banner" style={{ margin: 0 }} role="alert">
+                    <span>{chatError}</span>
+                    <button type="button" className="btn-ghost" onClick={() => setChatError(null)}>
+                      Tutup
+                    </button>
+                  </div>
+                )}
+
+                <ChatComposer
+                  autoFocus
+                  placeholder="Tulis topik atau pertanyaan pertama..."
+                  disabled={startingDraft}
+                  attachments={draftAttachments}
+                  model={draftModel || settings.defaultModel}
+                  modelOptions={modelOptions}
+                  onSend={(text) => void handleStartFromDraft(text)}
+                  onAddAttachment={(p) =>
+                    setDraftAttachments((prev) => (prev.includes(p) ? prev : [...prev, p]))
+                  }
+                  onRemoveAttachment={(p) =>
+                    setDraftAttachments((prev) => prev.filter((x) => x !== p))
+                  }
+                  onChangeModel={(m) => setDraftModel(m)}
+                />
+              </div>
+            </div>
+          )
         ) : (
           <div className="session-view">
             {!graphOpen && (

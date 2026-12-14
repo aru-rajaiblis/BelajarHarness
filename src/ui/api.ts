@@ -2,11 +2,23 @@ import type {
   AgyModelInfo,
   AppSettings,
   ChatMessage,
+  ConceptNode,
   DueReviewItem,
+  GraphEdge,
+  Phase,
   SubjectType,
   TopicState,
   TopicSummary,
 } from "../core/types.ts";
+
+export interface GraphTopicPayload {
+  id: string;
+  title: string;
+  phase: Phase;
+  updatedAt: string;
+  nodes: ConceptNode[];
+  edges: GraphEdge[];
+}
 
 // In Vite dev we proxy /api -> 127.0.0.1:47821; in Tauri production webview we hit localhost sidecar directly.
 export const API_BASE =
@@ -38,6 +50,7 @@ export const api = {
     reqJson<{ models: AgyModelInfo[] }>(`/api/models${refresh ? "?refresh=1" : ""}`),
   listTopics: () => reqJson<{ topics: TopicSummary[] }>("/api/topics"),
   listDue: () => reqJson<{ items: DueReviewItem[] }>("/api/due"),
+  getVaultGraph: () => reqJson<{ topics: GraphTopicPayload[] }>("/api/graph"),
   createTopic: (payload: {
     title: string;
     goal?: string;

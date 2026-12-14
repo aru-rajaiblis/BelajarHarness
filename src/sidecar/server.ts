@@ -384,6 +384,20 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // 5b. Full cross-topic Knowledge Graph for Home constellation view
+    if (req.method === "GET" && pathname === "/api/graph") {
+      const topics = store.listTopics().map((t) => ({
+        id: t.id,
+        title: t.title,
+        phase: t.phase,
+        updatedAt: t.updatedAt,
+        nodes: t.nodes,
+        edges: t.edges,
+      }));
+      sendJson(res, 200, { topics });
+      return;
+    }
+
     // 6. Topics collection
     if (req.method === "GET" && pathname === "/api/topics") {
       sendJson(res, 200, { topics: store.listTopicSummaries() });
