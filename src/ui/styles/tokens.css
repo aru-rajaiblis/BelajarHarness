@@ -762,18 +762,25 @@ select {
 }
 
 .prose .katex {
-  font-size: 1.26em;
+  font-size: 1.32em;
 }
 
-.prose .katex-display {
-  margin: 0.9em 0;
+.prose .katex-display,
+.prose p:has(> .katex:only-child) {
+  display: block;
+  margin: 1.1em 0;
+  padding: 14px 18px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  text-align: center;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 6px 0;
 }
 
-.prose .katex-display > .katex {
-  font-size: 1.42em;
+.prose .katex-display > .katex,
+.prose p:has(> .katex:only-child) > .katex {
+  font-size: 1.62em;
 }
 
 /* Practice Challenge Card */
