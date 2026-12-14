@@ -2,16 +2,20 @@ import { useEffect, useState } from "react";
 import type { AgyModelInfo, AppSettings } from "../../core/types.ts";
 import { Select } from "./Select.tsx";
 
+export type ChatWidthPreset = "compact" | "medium" | "wide";
+
 interface SettingsModalProps {
   settings: AppSettings;
+  chatWidth: ChatWidthPreset;
   models: AgyModelInfo[];
   onRefreshModels: () => Promise<void>;
-  onSave: (patch: Partial<AppSettings>) => Promise<void>;
+  onSave: (patch: Partial<AppSettings>, chatWidth: ChatWidthPreset) => Promise<void>;
   onClose: () => void;
 }
 
 export function SettingsModal({
   settings,
+  chatWidth: initialChatWidth,
   models,
   onRefreshModels,
   onSave,
@@ -20,6 +24,7 @@ export function SettingsModal({
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel);
   const [vaultDir, setVaultDir] = useState(settings.vaultDir);
   const [theme, setTheme] = useState<"light" | "dark">(settings.theme);
+  const [chatWidth, setChatWidth] = useState<ChatWidthPreset>(initialChatWidth);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -35,7 +40,10 @@ export function SettingsModal({
     e.preventDefault();
     setSaving(true);
     try {
-      await onSave({ defaultModel, vaultDir: vaultDir.trim() || settings.vaultDir, theme });
+      await onSave(
+        { defaultModel, vaultDir: vaultDir.trim() || settings.vaultDir, theme },
+        chatWidth,
+      );
       onClose();
     } finally {
       setSaving(false);
@@ -104,17 +112,33 @@ export function SettingsModal({
           />
         </div>
 
-        <div className="field">
-          <label htmlFor="settings-theme">Tema Tampilan</label>
-          <Select
-            id="settings-theme"
-            value={theme}
-            options={[
-              { value: "dark", label: "Gelap (Obsidian Slate)" },
-              { value: "light", label: "Terang (Warm Paper)" },
-            ]}
-            onChange={(v) => setTheme(v as "light" | "dark")}
-          />
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+          <div className="field">
+            <label htmlFor="settings-theme">Tema Tampilan</label>
+            <Select
+              id="settings-theme"
+              value={theme}
+              options={[
+                { value: "dark", label: "Gelap (Obsidian Slate)" },
+                { value: "light", label: "Terang (Warm Paper)" },
+              ]}
+              onChange={(v) => setTheme(v as "light" | "dark")}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="settings-chat-width">Lebar Kolom Chat</label>
+            <Select
+              id="settings-chat-width"
+              value={chatWidth}
+              options={[
+                { value: "compact", label: "Ringkas (680px)" },
+                { value: "medium", label: "Sedang (860px)" },
+                { value: "wide", label: "Lebar (Penuh)" },
+              ]}
+              onChange={(v) => setChatWidth(v as ChatWidthPreset)}
+            />
+          </div>
         </div>
 
         <div className="modal-footer">

@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { pickLocalPath } from "../api.ts";
 import { Select, type SelectOption } from "./Select.tsx";
 
+export interface ComposerActionItem {
+  label: string;
+  onClick: () => void;
+}
+
 interface ChatComposerProps {
   placeholder?: string;
   autoFocus?: boolean;
@@ -11,6 +16,7 @@ interface ChatComposerProps {
   model: string;
   modelOptions: SelectOption[];
   footerHint?: string;
+  sessionActions?: ComposerActionItem[];
   onSend: (text: string) => void;
   onCancel?: () => void;
   onAddAttachment: (path: string) => void;
@@ -27,6 +33,7 @@ export function ChatComposer({
   model,
   modelOptions,
   footerHint = "BelajarHarness menyinkronkan peta konsep dan catatan ke Vault Obsidian secara otomatis.",
+  sessionActions,
   onSend,
   onCancel,
   onAddAttachment,
@@ -175,6 +182,25 @@ export function ChatComposer({
               >
                 Lampirkan Folder / Repo
               </button>
+              {sessionActions && sessionActions.length > 0 && (
+                <>
+                  <div className="popover-divider" role="separator" />
+                  {sessionActions.map((act) => (
+                    <button
+                      key={act.label}
+                      type="button"
+                      role="menuitem"
+                      className="custom-select-option"
+                      onClick={() => {
+                        setAttachMenuOpen(false);
+                        act.onClick();
+                      }}
+                    >
+                      {act.label}
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           )}
         </div>

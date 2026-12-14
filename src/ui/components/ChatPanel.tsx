@@ -54,31 +54,14 @@ export function ChatPanel({
   }, [messages.length, streamingText, liveTools.length]);
 
   const activeNode = topic.nodes.find((n) => n.id === topic.activeNodeId);
+  const sessionActions = [
+    ...(topic.nodes.length > 0 ? [{ label: "Buka Konsep Berikutnya", onClick: onRevealNext }] : []),
+    ...(activeNode ? [{ label: "Skip Konsep Aktif", onClick: onSkipActive }] : []),
+    { label: "Mulai Lock-in Practice", onClick: onStartPractice },
+  ];
 
   return (
     <section className="chat-panel" aria-label="Sesi Belajar">
-      <div className="chat-context-strip">
-        <span>
-          <strong>{PHASE_META[topic.phase].label}</strong>
-          {activeNode ? `: ${activeNode.title}` : ""}
-        </span>
-        <div className="quick-override-group">
-          {activeNode && (
-            <button type="button" className="btn-ghost" disabled={running} onClick={onSkipActive}>
-              Skip Node
-            </button>
-          )}
-          {topic.nodes.length > 0 && (
-            <button type="button" className="btn-ghost" disabled={running} onClick={onRevealNext}>
-              Buka Berikutnya
-            </button>
-          )}
-          <button type="button" className="btn-secondary" disabled={running} onClick={onStartPractice}>
-            Mulai Practice
-          </button>
-        </div>
-      </div>
-
       {error && (
         <div className="error-banner" role="alert">
           <span>{error}</span>
@@ -202,6 +185,8 @@ export function ChatPanel({
             attachments={topic.attachments}
             model={model}
             modelOptions={modelOptions}
+            sessionActions={sessionActions}
+            footerHint={`${PHASE_META[topic.phase].label}${activeNode ? `: ${activeNode.title}` : ""}`}
             onSend={onSend}
             onCancel={onCancel}
             onAddAttachment={onAddAttachment}

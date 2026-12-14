@@ -13,21 +13,13 @@ import { API_BASE, api } from "./api.ts";
 import { ChatComposer } from "./components/ChatComposer.tsx";
 import { ChatPanel } from "./components/ChatPanel.tsx";
 import { GraphPanel } from "./components/GraphPanel.tsx";
-import { SettingsModal } from "./components/SettingsModal.tsx";
+import { SettingsModal, type ChatWidthPreset } from "./components/SettingsModal.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
-
-type ChatWidthPreset = "compact" | "medium" | "wide";
 
 const CHAT_WIDTH_CSS: Record<ChatWidthPreset, string> = {
   compact: "680px",
   medium: "860px",
   wide: "100%",
-};
-
-const CHAT_WIDTH_LABELS: Record<ChatWidthPreset, string> = {
-  compact: "Ringkas",
-  medium: "Sedang",
-  wide: "Lebar",
 };
 
 function deriveTopicTitle(firstMessage: string): string {
@@ -260,10 +252,11 @@ export function App() {
     }
   };
 
-  const handleSaveSettings = async (patch: Partial<AppSettings>) => {
+  const handleSaveSettings = async (patch: Partial<AppSettings>, nextWidth: ChatWidthPreset) => {
     const updated = await api.patchSettings(patch);
     setSettings(updated);
     document.documentElement.dataset.theme = updated.theme;
+    updateChatWidth(nextWidth);
     await refreshSidebar();
   };
 
@@ -421,41 +414,26 @@ export function App() {
                 <h1 className="topbar-title">{topic.title}</h1>
               </div>
 
-              <div className="topbar-controls">
-                <div className="segmented" role="group" aria-label="Lebar kolom chat">
-                  {(["compact", "medium", "wide"] as ChatWidthPreset[]).map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      aria-pressed={chatWidth === preset}
-                      className={chatWidth === preset ? "active" : ""}
-                      onClick={() => updateChatWidth(preset)}
-                    >
-                      {CHAT_WIDTH_LABELS[preset]}
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  aria-expanded={graphOpen}
-                  onClick={() => setGraphOpen((open) => !open)}
-                >
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <circle cx="8" cy="3.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-                    <circle cx="3.75" cy="12.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-                    <circle cx="12.25" cy="12.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-                    <path
-                      d="M7 4.75L4.6 10.6M9 4.75L11.4 10.6"
-                      stroke="currentColor"
-                      strokeWidth="1.3"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <span>{graphOpen ? "Sembunyikan Graph" : `Tampilkan Graph (${topic.nodes.length})`}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                className={`icon-btn ${graphOpen ? "active-icon-btn" : ""}`}
+                aria-expanded={graphOpen}
+                aria-label={graphOpen ? "Sembunyikan Knowledge Graph" : "Tampilkan Knowledge Graph"}
+                title={graphOpen ? "Sembunyikan Graph" : `Tampilkan Graph (${topic.nodes.length})`}
+                onClick={() => setGraphOpen((open) => !open)}
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="3.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+                  <circle cx="3.75" cy="12.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+                  <circle cx="12.25" cy="12.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+                  <path
+                    d="M7 4.75L4.6 10.6M9 4.75L11.4 10.6"
+                    stroke="currentColor"
+                    strokeWidth="1.3"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
             </header>
 
             <div ref={splitRef} className={`split-pane ${graphOpen ? "" : "chat-only"}`}>
@@ -527,6 +505,7 @@ export function App() {
       {showSettings && (
         <SettingsModal
           settings={settings}
+          chatWidth={chatWidth}
           models={models}
           onRefreshModels={async () => {
             const res = await api.listModels(true);
