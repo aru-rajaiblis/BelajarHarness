@@ -761,14 +761,19 @@ select {
   color: var(--text-secondary);
 }
 
+.prose .katex {
+  font-size: 1.26em;
+}
+
 .prose .katex-display {
+  margin: 0.9em 0;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 6px 0;
 }
 
-.prose .katex {
-  font-size: 1.03em;
+.prose .katex-display > .katex {
+  font-size: 1.42em;
 }
 
 /* Practice Challenge Card */
