@@ -122,13 +122,35 @@ export function ChatPanel({
           {messages.map((msg) => (
             <article key={msg.id} className={`message-card ${msg.role}`}>
               {msg.toolEvents && msg.toolEvents.length > 0 && (
-                <div className="tool-pills">
-                  {msg.toolEvents.map((t, i) => (
-                    <span key={i} className="tool-pill">
-                      {t.summary}
+                <details className="thinking-trace">
+                  <summary className="thinking-trace-summary">
+                    <svg
+                      className="thinking-chevron"
+                      width="12"
+                      height="12"
+                      viewBox="0 0 12 12"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M4.25 2.5L7.75 6L4.25 9.5"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span>
+                      {msg.toolEvents[msg.toolEvents.length - 1].summary}
+                      {msg.toolEvents.length > 1 ? ` (${msg.toolEvents.length} langkah)` : ""}
                     </span>
-                  ))}
-                </div>
+                  </summary>
+                  <ul className="thinking-trace-list">
+                    {msg.toolEvents.map((t, i) => (
+                      <li key={i}>{t.summary}</li>
+                    ))}
+                  </ul>
+                </details>
               )}
 
               <div className="prose">
@@ -139,23 +161,52 @@ export function ChatPanel({
 
           {running && (
             <article className="message-card assistant" aria-live="polite">
-              {liveTools.length > 0 && (
-                <div className="tool-pills">
-                  {liveTools.map((t, i) => (
-                    <span key={i} className="tool-pill">
-                      {t.summary}
-                    </span>
-                  ))}
-                </div>
-              )}
-              {streamingText ? (
-                <div className="prose">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingText}</ReactMarkdown>
+              {!streamingText ? (
+                <div className="thinking-live">
+                  <span className="thinking-spinner" aria-hidden="true" />
+                  <span className="thinking-shimmer-text">
+                    {liveTools.length > 0
+                      ? `${liveTools[liveTools.length - 1].summary}...`
+                      : "Thinking..."}
+                  </span>
                 </div>
               ) : (
-                <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "13px" }}>
-                  Menghubungkan ke agy dan membaca state belajar...
-                </p>
+                <>
+                  {liveTools.length > 0 && (
+                    <details className="thinking-trace">
+                      <summary className="thinking-trace-summary">
+                        <svg
+                          className="thinking-chevron"
+                          width="12"
+                          height="12"
+                          viewBox="0 0 12 12"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M4.25 2.5L7.75 6L4.25 9.5"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <span>
+                          {liveTools[liveTools.length - 1].summary}
+                          {liveTools.length > 1 ? ` (${liveTools.length} langkah)` : ""}
+                        </span>
+                      </summary>
+                      <ul className="thinking-trace-list">
+                        {liveTools.map((t, i) => (
+                          <li key={i}>{t.summary}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                  <div className="prose">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingText}</ReactMarkdown>
+                  </div>
+                </>
               )}
             </article>
           )}
