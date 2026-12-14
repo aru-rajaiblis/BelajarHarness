@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AgyModelInfo,
   AppSettings,
   ChatMessage,
   DueReviewItem,
   GraphMode,
-  Phase,
   ToolActivity,
   TopicState,
   TopicSummary,
@@ -13,7 +12,6 @@ import type {
 import { API_BASE, api, pickLocalPath } from "./api.ts";
 import { ChatPanel } from "./components/ChatPanel.tsx";
 import { GraphPanel } from "./components/GraphPanel.tsx";
-import { PhaseBar } from "./components/PhaseBar.tsx";
 import { Select } from "./components/Select.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
@@ -62,6 +60,34 @@ export function App() {
   const [startingDraft, setStartingDraft] = useState(false);
 
   const [showSettings, setShowSettings] = useState(false);
+
+  // Resizable & minimizable Knowledge Graph pane
+  const [graphOpen, setGraphOpen] = useState(true);
+  const [graphWidthPct, setGraphWidthPct] = useState(42);
+  const [resizingSplit, setResizingSplit] = useState(false);
+  const splitRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!resizingSplit) return;
+    const onMove = (e: MouseEvent) => {
+      const rect = splitRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const rightPx = rect.right - e.clientX;
+      const pct = Math.min(68, Math.max(22, (rightPx / rect.width) * 100));
+      setGraphWidthPct(pct);
+    };
+    const onUp = () => setResizingSplit(false);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+    };
+  }, [resizingSplit]);
 
   const refreshSidebar = useCallback(async () => {
     const [tRes, dRes] = await Promise.all([api.listTopics(), api.listDue()]);
@@ -329,19 +355,6 @@ export function App() {
 
         {!topic ? (
           <div className="draft-chat-view">
-            {railCollapsed && (
-              <div className="draft-topbar">
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => setRailCollapsed(false)}
-                  aria-label="Buka sidebar topik"
-                >
-                  =
-                </button>
-              </div>
-            )}
-
             <div className="draft-center">
               <div className="draft-heading">
                 <h1>Mau belajar apa hari ini?</h1>
@@ -497,16 +510,6 @@ export function App() {
           <>
             <header className="topbar">
               <div className="topbar-title-group">
-                {railCollapsed && (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => setRailCollapsed(false)}
-                    aria-label="Buka sidebar topik"
-                  >
-                    =
-                  </button>
-                )}
                 <h1 className="topbar-title">{topic.title}</h1>
                 <div style={{ width: "210px" }}>
                   <Select
@@ -520,46 +523,85 @@ export function App() {
                 </div>
               </div>
 
-              <PhaseBar
-                currentPhase={topic.phase}
-                disabled={running}
-                onSelectPhase={(phase: Phase) => void handleOverride({ action: "set_phase", phase })}
-              />
+              <button
+                type="button"
+                className="btn-ghost"
+                aria-expanded={graphOpen}
+                onClick={() => setGraphOpen((open) => !open)}
+              >
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="3.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+                  <circle cx="3.75" cy="12.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+                  <circle cx="12.25" cy="12.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+                  <path
+                    d="M7 4.75L4.6 10.6M9 4.75L11.4 10.6"
+                    stroke="currentColor"
+                    strokeWidth="1.3"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span>{graphOpen ? "Sembunyikan Graph" : `Tampilkan Graph (${topic.nodes.length})`}</span>
+              </button>
             </header>
 
-            <div className="split-pane">
-              <ChatPanel
-                topic={topic}
-                messages={messages}
-                running={running}
-                streamingText={streamingText}
-                liveTools={liveTools}
-                error={chatError}
-                onDismissError={() => setChatError(null)}
-                onSend={handleSend}
-                onCancel={() => void api.cancelRun(topic.id)}
-                onSkipActive={() => void handleOverride({ action: "skip_node", triggerAgent: true })}
-                onRevealNext={() => void handleOverride({ action: "reveal_next", triggerAgent: true })}
-                onStartPractice={() => void handleOverride({ action: "start_practice", triggerAgent: true })}
-                onRevealHint={() => void handleOverride({ action: "reveal_hint" })}
-                onAddAttachment={(p) => void handleOverride({ action: "add_attachment", path: p })}
-                onRemoveAttachment={(p) => void handleOverride({ action: "remove_attachment", path: p })}
-              />
+            <div ref={splitRef} className={`split-pane ${graphOpen ? "" : "chat-only"}`}>
+              <div
+                className="split-chat-slot"
+                style={graphOpen ? { width: `${100 - graphWidthPct}%` } : undefined}
+              >
+                <ChatPanel
+                  topic={topic}
+                  messages={messages}
+                  running={running}
+                  streamingText={streamingText}
+                  liveTools={liveTools}
+                  error={chatError}
+                  onDismissError={() => setChatError(null)}
+                  onSend={handleSend}
+                  onCancel={() => void api.cancelRun(topic.id)}
+                  onSkipActive={() => void handleOverride({ action: "skip_node", triggerAgent: true })}
+                  onRevealNext={() => void handleOverride({ action: "reveal_next", triggerAgent: true })}
+                  onStartPractice={() => void handleOverride({ action: "start_practice", triggerAgent: true })}
+                  onRevealHint={() => void handleOverride({ action: "reveal_hint" })}
+                  onAddAttachment={(p) => void handleOverride({ action: "add_attachment", path: p })}
+                  onRemoveAttachment={(p) => void handleOverride({ action: "remove_attachment", path: p })}
+                />
+              </div>
 
-              <GraphPanel
-                topic={topic}
-                running={running}
-                onChangeMode={(graphMode: GraphMode) =>
-                  void handleOverride({ action: "set_graph_mode", graphMode })
-                }
-                onFocusNode={(nodeId) => void handleOverride({ action: "select_node", nodeId })}
-                onDeepdiveNode={(nodeId) =>
-                  void handleOverride({ action: "deepdive_node", nodeId, triggerAgent: true })
-                }
-                onSkipNode={(nodeId) =>
-                  void handleOverride({ action: "skip_node", nodeId, triggerAgent: true })
-                }
-              />
+              {graphOpen && (
+                <>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Geser untuk mengatur rasio Chat dan Knowledge Graph"
+                    tabIndex={0}
+                    className={`split-resizer ${resizingSplit ? "dragging" : ""}`}
+                    onMouseDown={() => setResizingSplit(true)}
+                    onDoubleClick={() => setGraphWidthPct(42)}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowLeft") setGraphWidthPct((w) => Math.min(68, w + 4));
+                      if (e.key === "ArrowRight") setGraphWidthPct((w) => Math.max(22, w - 4));
+                    }}
+                  />
+                  <div className="split-graph-slot" style={{ width: `${graphWidthPct}%` }}>
+                    <GraphPanel
+                      topic={topic}
+                      running={running}
+                      onChangeMode={(graphMode: GraphMode) =>
+                        void handleOverride({ action: "set_graph_mode", graphMode })
+                      }
+                      onFocusNode={(nodeId) => void handleOverride({ action: "select_node", nodeId })}
+                      onDeepdiveNode={(nodeId) =>
+                        void handleOverride({ action: "deepdive_node", nodeId, triggerAgent: true })
+                      }
+                      onSkipNode={(nodeId) =>
+                        void handleOverride({ action: "skip_node", nodeId, triggerAgent: true })
+                      }
+                      onMinimize={() => setGraphOpen(false)}
+                    />
+                  </div>
+                </>
+              )}
             </div>
           </>
         )}

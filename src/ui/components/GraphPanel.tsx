@@ -66,7 +66,7 @@ function layoutNodes(
 ): { flowNodes: Node<ConceptFlowData>[]; flowEdges: Edge[] } {
   const g = new dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
-  g.setGraph({ rankdir: "TB", nodesep: 56, ranksep: 96, marginx: 32, marginy: 32 });
+  g.setGraph({ rankdir: "TB", nodesep: 96, ranksep: 96, marginx: 32, marginy: 32 });
 
   for (const n of nodes) {
     g.setNode(n.id, { width: 244, height: 78 });
@@ -127,6 +127,7 @@ interface GraphPanelProps {
   onFocusNode: (nodeId: string) => void;
   onDeepdiveNode: (nodeId: string) => void;
   onSkipNode: (nodeId: string) => void;
+  onMinimize: () => void;
 }
 
 export function GraphPanel({
@@ -136,6 +137,7 @@ export function GraphPanel({
   onFocusNode,
   onDeepdiveNode,
   onSkipNode,
+  onMinimize,
 }: GraphPanelProps) {
   const [inspectedId, setInspectedId] = useState<string | null>(null);
 
@@ -178,11 +180,30 @@ export function GraphPanel({
           </button>
         </div>
 
-        <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-          {topic.graphMode === "journey" && projection.hiddenCount > 0
-            ? `${projection.hiddenCount} node masih tertutup`
-            : `${topic.nodes.filter((n) => n.status === "verified").length}/${topic.nodes.length} teruji`}
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+            {topic.graphMode === "journey" && projection.hiddenCount > 0
+              ? `${projection.hiddenCount} node masih tertutup`
+              : `${topic.nodes.filter((n) => n.status === "verified").length}/${topic.nodes.length} teruji`}
+          </span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onMinimize}
+            aria-label="Sembunyikan panel Knowledge Graph"
+            title="Sembunyikan Graph"
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M6.25 4L10.25 8L6.25 12"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
       </div>
 
       {topic.nodes.length === 0 ? (

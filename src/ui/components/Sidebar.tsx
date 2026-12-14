@@ -179,20 +179,46 @@ export function Sidebar({
             type="button"
             className="icon-btn"
             onClick={onOpenNewTopic}
-            aria-label="Topik Belajar Baru"
-            title="Topik Belajar Baru"
+            aria-label="Sesi Belajar Baru"
+            title="Sesi Belajar Baru"
           >
-            +
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M8 3.25V12.75M3.25 8H12.75"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+            </svg>
           </button>
           <div style={{ flex: 1 }} />
           <button
             type="button"
             className="icon-btn"
             onClick={onToggleTheme}
-            aria-label="Ganti Tema"
-            title="Ganti Tema"
+            aria-label={theme === "dark" ? "Ganti ke Mode Terang" : "Ganti ke Mode Gelap"}
+            title={theme === "dark" ? "Mode Terang" : "Mode Gelap"}
           >
-            {theme === "dark" ? "L" : "D"}
+            {theme === "dark" ? (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="2.75" stroke="currentColor" strokeWidth="1.4" />
+                <path
+                  d="M8 1.75V3.25M8 12.75V14.25M1.75 8H3.25M12.75 8H14.25M3.6 3.6L4.65 4.65M11.35 11.35L12.4 12.4M12.4 3.6L11.35 4.65M4.65 11.35L3.6 12.4"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                />
+              </svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M12.8 9.9A5.25 5.25 0 0 1 6.1 3.2a5.5 5.5 0 1 0 6.7 6.7Z"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
           </button>
           <button
             type="button"
@@ -201,7 +227,15 @@ export function Sidebar({
             aria-label="Pengaturan"
             title="Pengaturan"
           >
-            S
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.2" stroke="currentColor" strokeWidth="1.4" />
+              <path
+                d="M8 2V3.3M8 12.7V14M2 8H3.3M12.7 8H14M3.75 3.75L4.7 4.7M11.3 11.3L12.25 12.25M12.25 3.75L11.3 4.7M4.7 11.3L3.75 12.25"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              />
+            </svg>
           </button>
         </div>
       )}
