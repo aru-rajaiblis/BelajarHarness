@@ -1,0 +1,35 @@
+# BelajarHarness
+
+Aplikasi desktop *local-first* untuk belajar mendalam tanpa ilusi kompetensi, terinspirasi dari *LearnHarness* dengan alur 5 fase (*Orientation-first + Implicit Measure*) dan sinkronisasi langsung ke Obsidian Vault (`008 - LearnHarness/`).
+
+## Arsitektur
+
+- **Desktop Shell:** Tauri 2 (`src-tauri/`) + native file/folder dialog
+- **Frontend:** React 19 + Vite + `@xyflow/react` + `@dagrejs/dagre` (Mode Jalan *fog-of-war* & Mode Menyeluruh)
+- **Sidecar:** Node 26 TypeScript (`src/sidecar/server.ts`) — HTTP + SSE + Streamable HTTP MCP server (`/mcp`)
+- **LLM Engine:** `agy` CLI lokal (`stream-json`, `--conversation`, daftar model dinamis dari `agy models`) dengan plugin workspace-local (`.runtime/agy-workspace/.agents/plugins/learnharness/`) tanpa menyentuh konfigurasi global `agy`
+- **Storage Hybrid di Vault Obsidian (`008 - LearnHarness/<slug>/`):**
+  - `<slug>.md` (Mermaid graph otomatis + frontmatter fase & jadwal recall)
+  - `concepts/<node-id>.md` (`[[Wiki Links]]` untuk Obsidian Graph View)
+  - `.harness/state.json` & `.harness/messages.jsonl`
+
+## Cara Menjalankan
+
+```bash
+pnpm install
+
+# Mode web lokal (sidecar + Vite di http://localhost:1420)
+pnpm dev
+
+# Mode Desktop App Tauri 2 (Arch Linux butuh webkit2gtk-4.1)
+sudo pacman -S webkit2gtk-4.1
+pnpm tauri:dev
+```
+
+## Pengujian
+
+```bash
+pnpm typecheck
+pnpm test
+pnpm build:ui
+```
