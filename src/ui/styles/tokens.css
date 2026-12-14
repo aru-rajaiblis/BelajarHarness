@@ -714,12 +714,19 @@ select {
   max-height: 160px;
   resize: vertical;
   padding: 10px 12px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-app);
   color: var(--text-primary);
   font-size: 14px;
   line-height: 1.5;
+}
+
+.composer-textarea:focus,
+.composer-textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-color: var(--border-strong);
 }
 
 /* Graph Panel */
@@ -967,6 +974,15 @@ select {
 
 .field input,
 .field textarea,
+.field input:focus,
+.field input:focus-visible,
+.field textarea:focus,
+.field textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-color: var(--text-muted);
+}
+
 .field select {
   width: 100%;
   padding: 9px 11px;
@@ -975,6 +991,15 @@ select {
   background-color: var(--bg-app);
   color: var(--text-primary);
   font-size: 13.5px;
+}
+
+.field input:focus,
+.field input:focus-visible,
+.field textarea:focus,
+.field textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-color: var(--text-muted);
 }
 
 .field select {
@@ -1152,12 +1177,12 @@ select option {
 
 .draft-composer-card {
   background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   padding: 14px 16px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .draft-textarea {
@@ -1171,13 +1196,14 @@ select option {
   padding: 2px 0;
 }
 
+.draft-textarea:focus,
 .draft-textarea:focus-visible {
+  outline: none;
   box-shadow: none;
 }
 
 .draft-composer-card:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  border-color: var(--border-strong);
 }
 
 .draft-composer-bar {
@@ -1185,8 +1211,7 @@ select option {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
+  padding-top: 4px;
   flex-wrap: wrap;
 }
 
