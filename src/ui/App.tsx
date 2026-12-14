@@ -9,12 +9,26 @@ import type {
   TopicState,
   TopicSummary,
 } from "../core/types.ts";
-import { API_BASE, api, pickLocalPath } from "./api.ts";
+import { API_BASE, api } from "./api.ts";
+import { ChatComposer } from "./components/ChatComposer.tsx";
 import { ChatPanel } from "./components/ChatPanel.tsx";
 import { GraphPanel } from "./components/GraphPanel.tsx";
-import { Select } from "./components/Select.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
+
+type ChatWidthPreset = "compact" | "medium" | "wide";
+
+const CHAT_WIDTH_CSS: Record<ChatWidthPreset, string> = {
+  compact: "680px",
+  medium: "860px",
+  wide: "100%",
+};
+
+const CHAT_WIDTH_LABELS: Record<ChatWidthPreset, string> = {
+  compact: "Ringkas",
+  medium: "Sedang",
+  wide: "Lebar",
+};
 
 function deriveTopicTitle(firstMessage: string): string {
   const firstLine = firstMessage.trim().split(/\r?\n/)[0] || "Topik Belajar";
@@ -28,6 +42,16 @@ function deriveTopicTitle(firstMessage: string): string {
   const base = stripped || firstLine;
   const clipped = base.length > 64 ? `${base.slice(0, 61).trim()}...` : base;
   return clipped.charAt(0).toUpperCase() + clipped.slice(1);
+}
+
+function loadChatWidthPreset(): ChatWidthPreset {
+  try {
+    const saved = localStorage.getItem("belajar-harness:chat-width");
+    if (saved === "compact" || saved === "medium" || saved === "wide") return saved;
+  } catch {
+    // Ignore storage restriction
+  }
+  return "medium";
 }
 
 export function App() {
@@ -51,21 +75,30 @@ export function App() {
   const [liveTools, setLiveTools] = useState<ToolActivity[]>([]);
   const [chatError, setChatError] = useState<string | null>(null);
 
-  // Draft new-chat state (no modal — type directly like a normal LLM chat)
-  const [draftText, setDraftText] = useState("");
+  // Draft new-chat state
   const [draftAttachments, setDraftAttachments] = useState<string[]>([]);
   const [draftModel, setDraftModel] = useState<string | null>(null);
-  const [draftPathInputOpen, setDraftPathInputOpen] = useState(false);
-  const [draftManualPath, setDraftManualPath] = useState("");
   const [startingDraft, setStartingDraft] = useState(false);
 
   const [showSettings, setShowSettings] = useState(false);
+
+  // Adjustable chat column width (Ringkas / Sedang / Lebar)
+  const [chatWidth, setChatWidth] = useState<ChatWidthPreset>(loadChatWidthPreset);
 
   // Resizable & minimizable Knowledge Graph pane
   const [graphOpen, setGraphOpen] = useState(true);
   const [graphWidthPct, setGraphWidthPct] = useState(42);
   const [resizingSplit, setResizingSplit] = useState(false);
   const splitRef = useRef<HTMLDivElement | null>(null);
+
+  const updateChatWidth = (next: ChatWidthPreset) => {
+    setChatWidth(next);
+    try {
+      localStorage.setItem("belajar-harness:chat-width", next);
+    } catch {
+      // Ignore storage restriction
+    }
+  };
 
   useEffect(() => {
     if (!resizingSplit) return;
@@ -234,9 +267,8 @@ export function App() {
     await refreshSidebar();
   };
 
-  const handleStartFromDraft = async () => {
-    const text = draftText.trim();
-    if (!text || startingDraft) return;
+  const handleStartFromDraft = async (text: string) => {
+    if (!text.trim() || startingDraft) return;
     setStartingDraft(true);
     setChatError(null);
     try {
@@ -247,10 +279,7 @@ export function App() {
         attachments: draftAttachments,
         model: selectedModel,
       });
-      setDraftText("");
       setDraftAttachments([]);
-      setDraftPathInputOpen(false);
-      setDraftManualPath("");
       await refreshSidebar();
       setActiveTopicId(created.id);
       setTopic(created);
@@ -261,15 +290,6 @@ export function App() {
     } finally {
       setStartingDraft(false);
     }
-  };
-
-  const handleDraftAttach = async (directory: boolean) => {
-    const picked = await pickLocalPath(directory);
-    if (picked) {
-      setDraftAttachments((prev) => (prev.includes(picked) ? prev : [...prev, picked]));
-      return;
-    }
-    setDraftPathInputOpen(true);
   };
 
   const handleDeleteTopic = async (id: string) => {
@@ -323,7 +343,10 @@ export function App() {
       : [{ value: settings.defaultModel, label: settings.defaultModel }];
 
   return (
-    <div className={`app-shell ${railCollapsed ? "rail-collapsed" : ""}`}>
+    <div
+      className={`app-shell ${railCollapsed ? "rail-collapsed" : ""}`}
+      style={{ ["--chat-max-width" as string]: CHAT_WIDTH_CSS[chatWidth] }}
+    >
       <Sidebar
         collapsed={railCollapsed}
         onToggleCollapse={() => setRailCollapsed((c) => !c)}
@@ -373,137 +396,22 @@ export function App() {
                 </div>
               )}
 
-              <div className="draft-composer-card">
-                {draftAttachments.length > 0 && (
-                  <div className="attachments-row">
-                    {draftAttachments.map((filePath) => (
-                      <span key={filePath} className="attachment-chip" title={filePath}>
-                        <span>{filePath.split("/").pop() || filePath}</span>
-                        <button
-                          type="button"
-                          aria-label={`Hapus lampiran ${filePath}`}
-                          onClick={() =>
-                            setDraftAttachments((prev) => prev.filter((p) => p !== filePath))
-                          }
-                        >
-                          x
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {draftPathInputOpen && (
-                  <div style={{ display: "flex", gap: "6px", marginBottom: "8px" }}>
-                    <input
-                      type="text"
-                      value={draftManualPath}
-                      onChange={(e) => setDraftManualPath(e.target.value)}
-                      placeholder="/path/ke/file.pdf atau /mnt/workspace/repo"
-                      aria-label="Path file atau folder lokal"
-                      style={{
-                        flex: 1,
-                        padding: "7px 10px",
-                        borderRadius: "var(--radius-sm)",
-                        border: "1px solid var(--border-strong)",
-                        background: "var(--bg-app)",
-                        fontSize: "12.5px",
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          const p = draftManualPath.trim();
-                          if (p && !draftAttachments.includes(p)) {
-                            setDraftAttachments((prev) => [...prev, p]);
-                          }
-                          setDraftManualPath("");
-                          setDraftPathInputOpen(false);
-                        } else if (e.key === "Escape") {
-                          setDraftPathInputOpen(false);
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => {
-                        const p = draftManualPath.trim();
-                        if (p && !draftAttachments.includes(p)) {
-                          setDraftAttachments((prev) => [...prev, p]);
-                        }
-                        setDraftManualPath("");
-                        setDraftPathInputOpen(false);
-                      }}
-                    >
-                      Tambah
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick={() => setDraftPathInputOpen(false)}
-                    >
-                      Batal
-                    </button>
-                  </div>
-                )}
-
-                <textarea
-                  className="draft-textarea"
-                  autoFocus
-                  rows={3}
-                  disabled={startingDraft}
-                  value={draftText}
-                  onChange={(e) => setDraftText(e.target.value)}
-                  placeholder="Tulis topik atau pertanyaan pertama di sini... (Enter untuk kirim, Shift+Enter baris baru)"
-                  aria-label="Pesan belajar pertama"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleStartFromDraft();
-                    }
-                  }}
-                />
-
-                <div className="draft-composer-bar">
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      disabled={startingDraft}
-                      onClick={() => void handleDraftAttach(false)}
-                    >
-                      + File
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      disabled={startingDraft}
-                      onClick={() => void handleDraftAttach(true)}
-                    >
-                      + Folder
-                    </button>
-                    <div style={{ width: "220px" }}>
-                      <Select
-                        compact
-                        ariaLabel="Pilih model agy"
-                        value={draftModel || settings.defaultModel}
-                        options={modelOptions}
-                        onChange={(m) => setDraftModel(m)}
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    style={{ width: "auto", minWidth: "96px" }}
-                    disabled={startingDraft || !draftText.trim()}
-                    onClick={() => void handleStartFromDraft()}
-                  >
-                    {startingDraft ? "Memulai..." : "Kirim"}
-                  </button>
-                </div>
-              </div>
+              <ChatComposer
+                autoFocus
+                placeholder="Tulis topik atau pertanyaan pertama..."
+                disabled={startingDraft}
+                attachments={draftAttachments}
+                model={draftModel || settings.defaultModel}
+                modelOptions={modelOptions}
+                onSend={(text) => void handleStartFromDraft(text)}
+                onAddAttachment={(p) =>
+                  setDraftAttachments((prev) => (prev.includes(p) ? prev : [...prev, p]))
+                }
+                onRemoveAttachment={(p) =>
+                  setDraftAttachments((prev) => prev.filter((x) => x !== p))
+                }
+                onChangeModel={(m) => setDraftModel(m)}
+              />
             </div>
           </div>
         ) : (
@@ -511,37 +419,43 @@ export function App() {
             <header className="topbar">
               <div className="topbar-title-group">
                 <h1 className="topbar-title">{topic.title}</h1>
-                <div style={{ width: "210px" }}>
-                  <Select
-                    compact
-                    ariaLabel="Ganti model agy untuk sesi ini"
-                    disabled={running}
-                    value={topic.model || settings.defaultModel}
-                    options={modelOptions}
-                    onChange={(model) => void handleOverride({ action: "set_model", model })}
-                  />
-                </div>
               </div>
 
-              <button
-                type="button"
-                className="btn-ghost"
-                aria-expanded={graphOpen}
-                onClick={() => setGraphOpen((open) => !open)}
-              >
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <circle cx="8" cy="3.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-                  <circle cx="3.75" cy="12.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-                  <circle cx="12.25" cy="12.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-                  <path
-                    d="M7 4.75L4.6 10.6M9 4.75L11.4 10.6"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <span>{graphOpen ? "Sembunyikan Graph" : `Tampilkan Graph (${topic.nodes.length})`}</span>
-              </button>
+              <div className="topbar-controls">
+                <div className="segmented" role="group" aria-label="Lebar kolom chat">
+                  {(["compact", "medium", "wide"] as ChatWidthPreset[]).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      aria-pressed={chatWidth === preset}
+                      className={chatWidth === preset ? "active" : ""}
+                      onClick={() => updateChatWidth(preset)}
+                    >
+                      {CHAT_WIDTH_LABELS[preset]}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  aria-expanded={graphOpen}
+                  onClick={() => setGraphOpen((open) => !open)}
+                >
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <circle cx="8" cy="3.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+                    <circle cx="3.75" cy="12.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+                    <circle cx="12.25" cy="12.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+                    <path
+                      d="M7 4.75L4.6 10.6M9 4.75L11.4 10.6"
+                      stroke="currentColor"
+                      strokeWidth="1.3"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <span>{graphOpen ? "Sembunyikan Graph" : `Tampilkan Graph (${topic.nodes.length})`}</span>
+                </button>
+              </div>
             </header>
 
             <div ref={splitRef} className={`split-pane ${graphOpen ? "" : "chat-only"}`}>
@@ -556,6 +470,8 @@ export function App() {
                   streamingText={streamingText}
                   liveTools={liveTools}
                   error={chatError}
+                  model={topic.model || settings.defaultModel}
+                  modelOptions={modelOptions}
                   onDismissError={() => setChatError(null)}
                   onSend={handleSend}
                   onCancel={() => void api.cancelRun(topic.id)}
@@ -565,6 +481,7 @@ export function App() {
                   onRevealHint={() => void handleOverride({ action: "reveal_hint" })}
                   onAddAttachment={(p) => void handleOverride({ action: "add_attachment", path: p })}
                   onRemoveAttachment={(p) => void handleOverride({ action: "remove_attachment", path: p })}
+                  onChangeModel={(model) => void handleOverride({ action: "set_model", model })}
                 />
               </div>
 

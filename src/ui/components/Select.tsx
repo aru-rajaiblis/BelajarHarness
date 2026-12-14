@@ -13,6 +13,9 @@ interface SelectProps {
   disabled?: boolean;
   ariaLabel?: string;
   compact?: boolean;
+  variant?: "default" | "ghost";
+  dropUp?: boolean;
+  align?: "left" | "right";
 }
 
 export function Select({
@@ -23,6 +26,9 @@ export function Select({
   disabled,
   ariaLabel,
   compact,
+  variant = "default",
+  dropUp = false,
+  align = "left",
 }: SelectProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -49,7 +55,10 @@ export function Select({
   const current = options.find((o) => o.value === value) ?? options[0];
 
   return (
-    <div ref={wrapRef} className={`custom-select ${compact ? "compact" : ""}`}>
+    <div
+      ref={wrapRef}
+      className={`custom-select ${compact ? "compact" : ""} ${variant === "ghost" ? "ghost" : ""}`}
+    >
       <button
         id={id}
         type="button"
@@ -62,7 +71,7 @@ export function Select({
         onClick={() => setOpen((o) => !o)}
       >
         <span className="custom-select-label">{current?.label ?? value}</span>
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+        <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
           <path
             d="M2.5 4.5L6 8L9.5 4.5"
             stroke="currentColor"
@@ -74,7 +83,11 @@ export function Select({
       </button>
 
       {open && (
-        <ul id={listboxId} role="listbox" className="custom-select-menu">
+        <ul
+          id={listboxId}
+          role="listbox"
+          className={`custom-select-menu ${dropUp ? "drop-up" : ""} ${align === "right" ? "align-right" : ""}`}
+        >
           {options.map((opt) => {
             const selected = opt.value === value;
             return (

@@ -528,27 +528,19 @@ select {
   background: var(--accent);
 }
 
+.topbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 /* Chat Panel */
 .chat-panel {
   display: flex;
   flex-direction: column;
   min-height: 0;
   background: var(--bg-app);
-}
-
-.split-pane.chat-only .chat-messages {
-  max-width: 820px;
-  width: 100%;
-  margin: 0 auto;
-}
-
-.split-pane.chat-only .composer-box,
-.split-pane.chat-only .attachments-row,
-.split-pane.chat-only .practice-card {
-  max-width: 820px;
-  width: 100%;
-  margin-left: auto;
-  margin-right: auto;
 }
 
 .chat-context-strip {
@@ -574,24 +566,30 @@ select {
 .chat-messages {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: 20px 24px 12px;
+}
+
+.chat-stream-inner {
+  width: 100%;
+  max-width: var(--chat-max-width, 860px);
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
 
 .message-card {
-  max-width: 72ch;
   width: 100%;
 }
 
 .message-card.user {
   align-self: flex-end;
-  max-width: 58ch;
+  width: fit-content;
+  max-width: min(82%, 58ch);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  padding: 12px 16px;
+  padding: 11px 16px;
 }
 
 .message-card.assistant {
@@ -685,7 +683,7 @@ select {
 
 /* Practice Challenge Card */
 .practice-card {
-  margin: 12px 24px 0;
+  margin: 0 0 6px;
   padding: 14px 16px;
   border-radius: var(--radius-md);
   background: var(--bg-surface);
@@ -726,18 +724,29 @@ select {
   border-radius: var(--radius-sm);
 }
 
-/* Composer */
+/* Pill Composer (Claude-style single compact bar + quiet footer) */
 .composer-wrap {
-  padding: 12px 20px 16px;
-  background: var(--bg-surface);
-  border-top: 1px solid var(--border-subtle);
+  padding: 8px 24px 14px;
+  background: var(--bg-app);
+}
+
+.composer-inner {
+  width: 100%;
+  max-width: var(--chat-max-width, 860px);
+  margin: 0 auto;
+}
+
+.pill-composer-outer {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .attachments-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 8px;
 }
 
 .attachment-chip {
@@ -760,31 +769,150 @@ select {
   font-size: 13px;
 }
 
-.composer-box {
+.manual-path-row {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  gap: 6px;
 }
 
-.composer-textarea {
+.manual-path-row input {
   flex: 1;
-  min-height: 44px;
-  max-height: 160px;
-  resize: vertical;
-  padding: 10px 12px;
-  border: 1px solid var(--border-subtle);
+  padding: 7px 11px;
   border-radius: var(--radius-md);
-  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 12.5px;
 }
 
-.composer-textarea:focus,
-.composer-textarea:focus-visible {
+.manual-path-row input:focus,
+.manual-path-row input:focus-visible {
   outline: none;
   box-shadow: none;
   border-color: var(--border-strong);
+}
+
+.pill-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 7px 8px 7px 10px;
+  border-radius: 26px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 140ms ease;
+}
+
+.pill-composer:focus-within {
+  border-color: var(--border-strong);
+}
+
+.attach-popover-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pill-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.pill-icon-btn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.attach-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0;
+  min-width: 210px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  z-index: 80;
+}
+
+.pill-textarea {
+  flex: 1;
+  min-height: 24px;
+  max-height: 160px;
+  resize: none;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 14.5px;
+  line-height: 1.5;
+  padding: 5px 2px;
+  overflow-y: auto;
+}
+
+.pill-textarea::placeholder {
+  color: var(--text-muted);
+}
+
+.pill-textarea:focus,
+.pill-textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.pill-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent);
+  color: var(--accent-ink);
+  flex-shrink: 0;
+}
+
+.pill-send-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.pill-send-btn:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.pill-send-btn.stop {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.pill-composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.pill-footer-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill-footer-model {
+  flex-shrink: 0;
 }
 
 /* Graph Panel */
@@ -1166,6 +1294,27 @@ select option {
   border-color: var(--border-subtle);
 }
 
+.custom-select.ghost {
+  width: auto;
+}
+
+.custom-select.ghost .custom-select-trigger {
+  width: auto;
+  min-height: 24px;
+  padding: 2px 6px;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.custom-select.ghost .custom-select-trigger:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
 .custom-select-trigger:hover:not(:disabled) {
   border-color: var(--accent);
 }
@@ -1191,6 +1340,17 @@ select option {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-popover);
   z-index: 80;
+}
+
+.custom-select-menu.drop-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+  min-width: 220px;
+}
+
+.custom-select-menu.align-right {
+  left: auto;
+  right: 0;
 }
 
 .custom-select-option {
