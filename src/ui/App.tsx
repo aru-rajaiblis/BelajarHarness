@@ -408,19 +408,15 @@ export function App() {
             </div>
           </div>
         ) : (
-          <>
-            <header className="topbar">
-              <div className="topbar-title-group">
-                <h1 className="topbar-title">{topic.title}</h1>
-              </div>
-
+          <div className="session-view">
+            {!graphOpen && (
               <button
                 type="button"
-                className={`icon-btn ${graphOpen ? "active-icon-btn" : ""}`}
-                aria-expanded={graphOpen}
-                aria-label={graphOpen ? "Sembunyikan Knowledge Graph" : "Tampilkan Knowledge Graph"}
-                title={graphOpen ? "Sembunyikan Graph" : `Tampilkan Graph (${topic.nodes.length})`}
-                onClick={() => setGraphOpen((open) => !open)}
+                className="floating-graph-btn"
+                aria-expanded={false}
+                aria-label="Tampilkan Knowledge Graph"
+                title={`Tampilkan Graph (${topic.nodes.length})`}
+                onClick={() => setGraphOpen(true)}
               >
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <circle cx="8" cy="3.25" r="1.75" stroke="currentColor" strokeWidth="1.4" />
@@ -434,7 +430,7 @@ export function App() {
                   />
                 </svg>
               </button>
-            </header>
+            )}
 
             <div ref={splitRef} className={`split-pane ${graphOpen ? "" : "chat-only"}`}>
               <div
@@ -498,7 +494,7 @@ export function App() {
                 </>
               )}
             </div>
-          </>
+          </div>
         )}
       </main>
 

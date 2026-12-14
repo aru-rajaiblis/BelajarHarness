@@ -398,37 +398,33 @@ select {
   background: var(--bg-app);
 }
 
-.topbar {
+.session-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
   display: flex;
+  flex-direction: column;
+}
+
+.floating-graph-btn {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  z-index: 20;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 20px;
-  background: var(--bg-app);
-  border-bottom: 1px solid var(--border-subtle);
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
 }
 
-.topbar-title-group {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-
-.topbar-title {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.icon-btn.active-icon-btn {
+.floating-graph-btn:hover {
   background: var(--bg-subtle);
+  border-color: var(--border-strong);
   color: var(--text-primary);
 }
 
