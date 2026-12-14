@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { AgyModelInfo, AppSettings } from "../../core/types.ts";
+import type { AgyModelInfo, AppSettings, SourcePolicy } from "../../core/types.ts";
 import { Select } from "./Select.tsx";
 
 export type ChatWidthPreset = "compact" | "medium" | "wide";
@@ -24,6 +24,7 @@ export function SettingsModal({
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel);
   const [vaultDir, setVaultDir] = useState(settings.vaultDir);
   const [theme, setTheme] = useState<"light" | "dark">(settings.theme);
+  const [sourcePolicy, setSourcePolicy] = useState<SourcePolicy>(settings.sourcePolicy);
   const [chatWidth, setChatWidth] = useState<ChatWidthPreset>(initialChatWidth);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -41,7 +42,7 @@ export function SettingsModal({
     setSaving(true);
     try {
       await onSave(
-        { defaultModel, vaultDir: vaultDir.trim() || settings.vaultDir, theme },
+        { defaultModel, vaultDir: vaultDir.trim() || settings.vaultDir, theme, sourcePolicy },
         chatWidth,
       );
       onClose();
@@ -100,6 +101,20 @@ export function SettingsModal({
               {refreshing ? "..." : "Segarkan"}
             </button>
           </div>
+        </div>
+
+        <div className="field">
+          <label htmlFor="settings-source-policy">Sumber Informasi Tutor</label>
+          <Select
+            id="settings-source-policy"
+            value={sourcePolicy}
+            options={[
+              { value: "search_first", label: "Search-First (Riset Web + Memori Vault)" },
+              { value: "vault_only", label: "Vault & Lampiran Saja (Tanpa Web)" },
+              { value: "auto", label: "Bebas (Otomatis)" },
+            ]}
+            onChange={(v) => setSourcePolicy(v as SourcePolicy)}
+          />
         </div>
 
         <div className="field">

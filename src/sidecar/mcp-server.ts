@@ -55,6 +55,18 @@ const TOOLS = [
     },
   },
   {
+    name: "harness_search_vault",
+    description:
+      "Read-only search across the user's Obsidian study notes (003 - Learning/) to align explanations with their existing notes and prior coursework.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Keyword or topic to search in 003 - Learning/" },
+      },
+      required: ["query"],
+    },
+  },
+  {
     name: "harness_set_phase",
     description:
       "Transition the learning session phase (orient, explore, map_deepen, practice, retain) and optionally graphMode or subjectType.",
@@ -292,6 +304,12 @@ export class HarnessMcpHandler {
         null,
         2,
       );
+    }
+
+    if (name === "harness_search_vault") {
+      const q = String(args.query || "").trim();
+      const notes = this.store.searchLearningVault(q);
+      return JSON.stringify({ query: q, count: notes.length, notes }, null, 2);
     }
 
     const sessionId = String(args.topicId || "");

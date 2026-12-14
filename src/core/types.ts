@@ -127,10 +127,13 @@ export interface AgyModelInfo {
   label: string;
 }
 
+export type SourcePolicy = "search_first" | "vault_only" | "auto";
+
 export interface AppSettings {
   vaultDir: string;
   defaultModel: string;
   theme: "light" | "dark";
+  sourcePolicy: SourcePolicy;
 }
 
 export const PHASE_META: Record<

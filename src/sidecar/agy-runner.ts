@@ -71,6 +71,7 @@ function summarizeToolEvent(toolName: string, params: Record<string, unknown> | 
     const friendly: Record<string, string> = {
       harness_get_state: "Membaca state belajar",
       harness_search_graph: "Mencari konsep di Global Graph",
+      harness_search_vault: "Mencari catatan di Vault (003 - Learning)",
       harness_set_phase: "Mengubah fase belajar",
       harness_upsert_graph: "Memperbarui Global Knowledge Graph",
       harness_reveal_next: "Membuka node berikutnya",

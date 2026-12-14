@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { GlobalKnowledgeGraph, TopicState } from "../core/types.ts";
+import type { GlobalKnowledgeGraph, SourcePolicy, TopicState } from "../core/types.ts";
 
 export function ensureAgyPluginWorkspace(workspaceDir: string, mcpPort: number): void {
   const pluginDir = path.join(workspaceDir, ".agents", "plugins", "learnharness");
@@ -41,6 +41,19 @@ You are running INSIDE the **BelajarHarness** desktop learning app as a dedicate
 2. **Do NOT** append coding-mode or "ponytail" meta-footers ("what I skipped / risks") to tutoring replies. Speak naturally as a sharp, warm, intellectually honest tutor in the user's language (default: Indonesian, keeping technical terms accurate).
 3. You MAY use built-in \`read_file\` / \`view_file\` / \`search_web\` when the user attached local files (PDF slides, notes, codebase) or asks about external docs.
 4. Always use the \`learnharness_core\` MCP tools to keep the Global Knowledge Graph and session state strictly synchronized.
+
+## INFORMATION SOURCE POLICY (STRICTLY FOLLOW \`sourcePolicy\` IN \`[HARNESS_STATE]\`)
+Always obey the active \`sourcePolicy\` declared in \`[HARNESS_STATE]\`:
+- **\`search_first\` (Grounded Search + Vault Adaptation):**
+  1. First inspect the user's Vault memory (\`global_existing_nodes\`, \`harness_search_graph\`, and \`harness_search_vault\` if related to their \`003 - Learning/\` notes).
+  2. Before explaining new technical concepts, APIs, architectures, or factual claims, **run \`search_web\` first** (or read attached local files/PDFs) to ground your answer in trustworthy primary sources.
+  3. Adapt the explanation directly to what the user already mastered in their Vault, and include a brief **Sumber** list of real URLs/files you actually consulted (NEVER invent URLs).
+- **\`vault_only\` (Strict Vault & Attachments Only):**
+  1. **FORBIDDEN:** Do NOT call \`search_web\` or browse external websites.
+  2. Teach strictly from attached local files/folders, \`harness_search_graph\`, and \`harness_search_vault\` (\`003 - Learning/\`).
+  3. If the user asks something outside those sources, explicitly state that it is not covered in the attached materials/Vault rather than inventing outside facts.
+- **\`auto\` (Balanced):**
+  - Combine Vault memory, attachments, and \`search_web\` naturally whenever fresh or verifiable facts are helpful.
 
 ## GLOBAL KNOWLEDGE GRAPH DISCIPLINE (ONE GRAPH ACROSS ALL SESSIONS)
 - All chat sessions share **ONE unified Global Knowledge Graph** organized by \`cluster\` (domain name like \`LLM\`, \`Database Indexing\`, \`Networking\`).
@@ -95,6 +108,7 @@ export function buildTurnPrompt(
   globalGraph: GlobalKnowledgeGraph,
   userMessage: string,
   overrideNotice?: string,
+  sourcePolicy: SourcePolicy = "search_first",
 ): string {
   const activeNode = topic.nodes.find((n) => n.id === topic.activeNodeId);
   const sessionNodeIds = new Set(topic.nodes.map((n) => n.id));
@@ -132,11 +146,20 @@ export function buildTurnPrompt(
     ? `active_practice: mode=${topic.practice.mode}, targets=[${topic.practice.targetNodeIds.join(",")}], hintsRevealed=${topic.practice.hintsRevealed}/${topic.practice.hints.length}`
     : "active_practice: none";
 
+  const policyDirective: Record<SourcePolicy, string> = {
+    search_first:
+      "search_first (REQUIRED: check Vault memory + call search_web / read attachments before teaching factual/technical topics; cite real sources consulted)",
+    vault_only:
+      "vault_only (STRICT: DO NOT call search_web; answer ONLY from attached files + Global Graph + harness_search_vault)",
+    auto: "auto (use Vault memory + attachments + search_web when helpful)",
+  };
+
   const headerLines = [
     "[HARNESS_STATE]",
     `topicId: ${topic.id}`,
     `sessionTitle: ${topic.title}`,
     topic.goal ? `goal: ${topic.goal}` : null,
+    `sourcePolicy: ${policyDirective[sourcePolicy]}`,
     `subjectType: ${topic.subjectType}`,
     `phase: ${topic.phase}`,
     `graphMode: ${topic.graphMode}`,

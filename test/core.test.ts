@@ -6,6 +6,7 @@ import test from "node:test";
 import { exportMermaidGraph, projectGraphView, revealNextNodeInSlice } from "../src/core/graph.ts";
 import { advanceRecall, getGlobalDueReviews } from "../src/core/scheduler.ts";
 import { HarnessMcpHandler } from "../src/sidecar/mcp-server.ts";
+import { buildTurnPrompt } from "../src/sidecar/prompt-builder.ts";
 import { VaultStore } from "../src/sidecar/vault-store.ts";
 
 test("Spaced recall follows H+2 -> H+7 -> H+21 and resets on fail", () => {
@@ -211,5 +212,37 @@ test("VaultStore auto-migrates legacy v0.1 per-topic folders into Global Graph +
     assert.ok(fs.existsSync(path.join(tmpDir, "concepts", "inti-llm.md")));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("SourcePolicy persists in settings, injects into turn prompt, and harness_search_vault reads 003 - Learning", () => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-policy-"));
+  try {
+    const vaultDir = path.join(rootDir, "008 - LearnHarness");
+    const learningDir = path.join(rootDir, "003 - Learning");
+    fs.mkdirSync(learningDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(learningDir, "PBO-SOLID.md"),
+      "# SOLID Principles\nSingle Responsibility Principle menjaga tiap kelas punya satu alasan berubah.\n",
+    );
+
+    const store = new VaultStore(vaultDir);
+    assert.equal(store.loadSettings().sourcePolicy, "search_first");
+    store.saveSettings({ sourcePolicy: "vault_only" });
+    assert.equal(store.loadSettings().sourcePolicy, "vault_only");
+
+    const mcp = new HarnessMcpHandler(store, () => {});
+    const found = JSON.parse(mcp.executeTool("harness_search_vault", { query: "SOLID" })) as {
+      count: number;
+      notes: Array<{ file: string; title: string }>;
+    };
+    assert.equal(found.count, 1);
+    assert.equal(found.notes[0].title, "SOLID Principles");
+
+    const session = store.createTopic({ title: "SOLID Review" });
+    const prompt = buildTurnPrompt(session, store.getGraph(), "Jelaskan SRP", undefined, "vault_only");
+    assert.match(prompt, /sourcePolicy: vault_only \(STRICT: DO NOT call search_web/);
+  } finally {
+    fs.rmSync(rootDir, { recursive: true, force: true });
   }
 });

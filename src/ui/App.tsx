@@ -54,6 +54,7 @@ export function App() {
     vaultDir: "/home/aru-rajaiblis/Media/AgentMemory/008 - LearnHarness",
     defaultModel: "gemini-4-neon-high",
     theme: "dark",
+    sourcePolicy: "search_first",
   });
   const [models, setModels] = useState<AgyModelInfo[]>([]);
   const [topics, setTopics] = useState<TopicSummary[]>([]);

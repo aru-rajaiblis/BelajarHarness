@@ -205,14 +205,22 @@ export class VaultStore {
       vaultDir: this.vaultDir,
       defaultModel: "gemini-4-neon-high",
       theme: "dark",
+      sourcePolicy: "search_first",
     };
     try {
       const raw = fs.readFileSync(this.settingsPath(), "utf8");
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      const validPolicy =
+        parsed.sourcePolicy === "search_first" ||
+        parsed.sourcePolicy === "vault_only" ||
+        parsed.sourcePolicy === "auto"
+          ? parsed.sourcePolicy
+          : defaults.sourcePolicy;
       return {
         vaultDir: parsed.vaultDir || defaults.vaultDir,
         defaultModel: parsed.defaultModel || defaults.defaultModel,
         theme: parsed.theme === "light" ? "light" : "dark",
+        sourcePolicy: validPolicy,
       };
     } catch {
       return defaults;
@@ -399,6 +407,64 @@ export class VaultStore {
       this.syncMasterNoteIndex();
     }
     return true;
+  }
+
+  /**
+   * Read-only keyword search across sibling Obsidian `003 - Learning/` notes so the tutor
+   * can ground analogies in the user's real study notes without broad filesystem writes.
+   */
+  searchLearningVault(query: string): Array<{ file: string; title: string; snippet: string }> {
+    const learningDir = path.join(path.dirname(this.vaultDir), "003 - Learning");
+    if (!fs.existsSync(learningDir)) return [];
+
+    const q = query.trim().toLowerCase();
+    const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+    const results: Array<{ file: string; title: string; snippet: string; score: number }> = [];
+
+    const walk = (dir: string, depth: number) => {
+      if (depth > 3) return;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith(".")) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full, depth + 1);
+          continue;
+        }
+        if (!entry.name.endsWith(".md")) continue;
+        try {
+          const content = fs.readFileSync(full, "utf8");
+          const rel = path.relative(learningDir, full);
+          const lower = `${rel}\n${content}`.toLowerCase();
+          const score =
+            tokens.length === 0
+              ? 1
+              : tokens.reduce((acc, tok) => acc + (lower.includes(tok) ? 1 : 0), 0);
+          if (score === 0) continue;
+
+          const firstMatchIdx = tokens.length > 0 ? content.toLowerCase().indexOf(tokens[0]) : 0;
+          const start = Math.max(0, firstMatchIdx === -1 ? 0 : firstMatchIdx - 80);
+          const snippet = content
+            .slice(start, start + 340)
+            .replace(/\s+/g, " ")
+            .trim();
+          const headingMatch = content.match(/^#\s+(.+)$/m);
+          results.push({
+            file: `003 - Learning/${rel}`,
+            title: headingMatch ? headingMatch[1].trim() : entry.name.replace(/\.md$/, ""),
+            snippet,
+            score,
+          });
+        } catch {
+          // Skip unreadable files.
+        }
+      }
+    };
+
+    walk(learningDir, 0);
+    return results
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6)
+      .map(({ file, title, snippet }) => ({ file, title, snippet }));
   }
 
   getMessages(sessionId: string): ChatMessage[] {

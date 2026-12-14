@@ -119,9 +119,16 @@ async function handleChatTurn(sessionId: string, message: string): Promise<void>
 
   const hydratedBefore = store.getTopic(sessionId)!;
   const globalGraph = store.getGraph();
+  const settings = store.loadSettings();
   const overrideNotice = consumeOverrideNotices(sessionId);
-  const fullPrompt = buildTurnPrompt(hydratedBefore, globalGraph, message, overrideNotice);
-  const effectiveModel = session.model || store.loadSettings().defaultModel;
+  const fullPrompt = buildTurnPrompt(
+    hydratedBefore,
+    globalGraph,
+    message,
+    overrideNotice,
+    settings.sourcePolicy,
+  );
+  const effectiveModel = session.model || settings.defaultModel;
 
   void (async () => {
     try {
@@ -392,6 +399,12 @@ const server = http.createServer(async (req, res) => {
         vaultDir: typeof body.vaultDir === "string" ? body.vaultDir : undefined,
         defaultModel: typeof body.defaultModel === "string" ? body.defaultModel : undefined,
         theme: body.theme === "light" || body.theme === "dark" ? body.theme : undefined,
+        sourcePolicy:
+          body.sourcePolicy === "search_first" ||
+          body.sourcePolicy === "vault_only" ||
+          body.sourcePolicy === "auto"
+            ? body.sourcePolicy
+            : undefined,
       });
       sendJson(res, 200, updated);
       return;
