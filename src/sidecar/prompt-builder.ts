@@ -1,38 +1,16 @@
-import fs from "node:fs";
-import path from "node:path";
-import type { GlobalKnowledgeGraph, SourcePolicy, TopicState } from "../core/types.ts";
+import type {
+  EngineToolNames,
+  GlobalKnowledgeGraph,
+  SourcePolicy,
+  TopicState,
+} from "../core/types.ts";
 
-export function ensureAgyPluginWorkspace(workspaceDir: string, mcpPort: number): void {
-  const pluginDir = path.join(workspaceDir, ".agents", "plugins", "learnharness");
-  const rulesDir = path.join(pluginDir, "rules");
-  fs.mkdirSync(rulesDir, { recursive: true });
+const DEFAULT_TOOL_NAMES: EngineToolNames = {
+  webSearch: "search_web",
+  searchVault: "harness_search_vault",
+};
 
-  fs.writeFileSync(
-    path.join(pluginDir, "plugin.json"),
-    JSON.stringify({ name: "learnharness" }, null, 2) + "\n",
-    "utf8",
-  );
-
-  fs.writeFileSync(
-    path.join(pluginDir, "mcp_config.json"),
-    JSON.stringify(
-      {
-        mcpServers: {
-          core: {
-            url: `http://127.0.0.1:${mcpPort}/mcp`,
-          },
-        },
-      },
-      null,
-      2,
-    ) + "\n",
-    "utf8",
-  );
-
-  fs.writeFileSync(path.join(rulesDir, "AGENTS.md"), HARNESS_SYSTEM_RULES, "utf8");
-}
-
-const HARNESS_SYSTEM_RULES = `# BelajarHarness — Active Tutoring Harness Rules
+export const HARNESS_SYSTEM_RULES = `# BelajarHarness — Active Tutoring Harness Rules
 
 You are running INSIDE the **BelajarHarness** desktop learning app as a dedicated cognitive tutor.
 
@@ -109,6 +87,7 @@ export function buildTurnPrompt(
   userMessage: string,
   overrideNotice?: string,
   sourcePolicy: SourcePolicy = "search_first",
+  toolNames: EngineToolNames = DEFAULT_TOOL_NAMES,
 ): string {
   const activeNode = topic.nodes.find((n) => n.id === topic.activeNodeId);
   const sessionNodeIds = new Set(topic.nodes.map((n) => n.id));
@@ -146,12 +125,12 @@ export function buildTurnPrompt(
     ? `active_practice: mode=${topic.practice.mode}, targets=[${topic.practice.targetNodeIds.join(",")}], hintsRevealed=${topic.practice.hintsRevealed}/${topic.practice.hints.length}`
     : "active_practice: none";
 
+  const webSearchTool = toolNames.webSearch;
+  const searchVaultTool = toolNames.searchVault;
   const policyDirective: Record<SourcePolicy, string> = {
-    search_first:
-      "search_first (REQUIRED: check Vault memory + call search_web / read attachments before teaching factual/technical topics; cite real sources consulted)",
-    vault_only:
-      "vault_only (STRICT: DO NOT call search_web; answer ONLY from attached files + Global Graph + harness_search_vault)",
-    auto: "auto (use Vault memory + attachments + search_web when helpful)",
+    search_first: `search_first (REQUIRED: check Vault memory + call ${webSearchTool} / read attachments before teaching factual/technical topics; cite real sources consulted)`,
+    vault_only: `vault_only (STRICT: DO NOT call ${webSearchTool}; answer ONLY from attached files + Global Graph + ${searchVaultTool})`,
+    auto: `auto (use Vault memory + attachments + ${webSearchTool} when helpful)`,
   };
 
   const headerLines = [
@@ -174,5 +153,9 @@ export function buildTurnPrompt(
     "[/HARNESS_STATE]",
   ].filter(Boolean);
 
-  return `${headerLines.join("\n")}\n\n${userMessage}`;
+  const summaryBlock = topic.threadSummary?.trim()
+    ? `[THREAD_SUMMARY]\n${topic.threadSummary.trim()}\n[/THREAD_SUMMARY]\n\n`
+    : "";
+
+  return `${summaryBlock}${headerLines.join("\n")}\n\n${userMessage}`;
 }

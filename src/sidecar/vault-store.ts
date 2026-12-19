@@ -2,11 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { exportMermaidGraph, sliceGraphForSession, slugify } from "../core/graph.ts";
 import { computeTopicNextReview, getGlobalDueReviews, toLocalDateString } from "../core/scheduler.ts";
+import { DEFAULT_COMPACTION_CONFIG } from "../core/types.ts";
+import { defaultModelsByEngine, getEngine, hasEngine } from "./engines/index.ts";
 import type {
   AppSettings,
   ChatMessage,
+  CompactionConfig,
   ConceptNode,
   DueReviewItem,
+  EngineId,
   GlobalKnowledgeGraph,
   GraphEdge,
   SessionRecord,
@@ -26,6 +30,81 @@ function assertSafeId(id: string, label: string): void {
   if (!SAFE_ID_RE.test(id)) {
     throw new Error(`Invalid ${label}: "${id}"`);
   }
+}
+
+function normalizeStringRecord(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(value)) {
+    if (typeof val === "string" && val) out[key] = val;
+  }
+  return out;
+}
+
+function normalizeEngineId(value: unknown, fallback: string): EngineId {
+  return typeof value === "string" && hasEngine(value) ? value : fallback;
+}
+
+function normalizeCompactionConfig(value: unknown): CompactionConfig {
+  const raw =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Partial<CompactionConfig>)
+      : {};
+  const strategy: CompactionConfig["strategy"] =
+    raw.strategy === "llm-ephemeral" || raw.strategy === "deterministic" || raw.strategy === "auto"
+      ? raw.strategy
+      : DEFAULT_COMPACTION_CONFIG.strategy;
+  return {
+    enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_COMPACTION_CONFIG.enabled,
+    strategy,
+    triggerTurns:
+      typeof raw.triggerTurns === "number" && raw.triggerTurns > 0
+        ? Math.floor(raw.triggerTurns)
+        : DEFAULT_COMPACTION_CONFIG.triggerTurns,
+    maxInputTokens:
+      typeof raw.maxInputTokens === "number" && raw.maxInputTokens > 0
+        ? Math.floor(raw.maxInputTokens)
+        : DEFAULT_COMPACTION_CONFIG.maxInputTokens,
+    maxSummaryChars:
+      typeof raw.maxSummaryChars === "number" && raw.maxSummaryChars > 0
+        ? Math.floor(raw.maxSummaryChars)
+        : DEFAULT_COMPACTION_CONFIG.maxSummaryChars,
+    summarizerModel:
+      typeof raw.summarizerModel === "string" && raw.summarizerModel.trim()
+        ? raw.summarizerModel.trim()
+        : null,
+    readContext: raw.readContext === "none" ? "none" : DEFAULT_COMPACTION_CONFIG.readContext,
+  };
+}
+
+/** Accepts pre-registry session JSON (`agyConversationId` / `opencodeSessionId`). */
+function normalizeSessionRecord(raw: Record<string, unknown>): SessionRecord {
+  const normalized = { ...raw };
+  const engineSessionIds = normalizeStringRecord(normalized.engineSessionIds);
+  if (!engineSessionIds.agy && typeof normalized.agyConversationId === "string" && normalized.agyConversationId) {
+    engineSessionIds.agy = normalized.agyConversationId;
+  }
+  if (!engineSessionIds.opencode && typeof normalized.opencodeSessionId === "string" && normalized.opencodeSessionId) {
+    engineSessionIds.opencode = normalized.opencodeSessionId;
+  }
+  delete normalized.agyConversationId;
+  delete normalized.opencodeSessionId;
+  return {
+    ...(normalized as unknown as SessionRecord),
+    engine: normalizeEngineId(normalized.engine, "agy"),
+    engineSessionIds,
+    model: typeof normalized.model === "string" ? normalized.model : null,
+    threadSummary: typeof normalized.threadSummary === "string" ? normalized.threadSummary : null,
+    compactedMessageCount:
+      typeof normalized.compactedMessageCount === "number" && normalized.compactedMessageCount >= 0
+        ? Math.floor(normalized.compactedMessageCount)
+        : 0,
+    compactedAt: typeof normalized.compactedAt === "string" ? normalized.compactedAt : null,
+    compactionCount:
+      typeof normalized.compactionCount === "number" && normalized.compactionCount >= 0
+        ? Math.floor(normalized.compactionCount)
+        : 0,
+  };
 }
 
 export class VaultStore {
@@ -167,8 +246,13 @@ export class VaultStore {
           focusNodeIds: Array.from(new Set(focusNodeIds)),
           passiveStreak: legacy.passiveStreak ?? 0,
           attachments: legacy.attachments ?? [],
-          agyConversationId: legacy.agyConversationId ?? null,
+          engine: "agy",
+          engineSessionIds: legacy.agyConversationId ? { agy: legacy.agyConversationId } : {},
           model: legacy.model ?? null,
+          threadSummary: null,
+          compactedMessageCount: 0,
+          compactedAt: null,
+          compactionCount: 0,
           practice: legacy.practice ?? null,
           createdAt: legacy.createdAt || now,
           updatedAt: legacy.updatedAt || now,
@@ -201,24 +285,40 @@ export class VaultStore {
   }
 
   loadSettings(): AppSettings {
+    const defaultByEngine = defaultModelsByEngine();
     const defaults: AppSettings = {
       vaultDir: this.vaultDir,
-      defaultModel: "gemini-4-neon-high",
+      engine: "agy",
+      modelsByEngine: defaultByEngine,
+      compaction: { ...DEFAULT_COMPACTION_CONFIG },
       theme: "dark",
       sourcePolicy: "search_first",
     };
     try {
       const raw = fs.readFileSync(this.settingsPath(), "utf8");
-      const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      const parsed = JSON.parse(raw) as Partial<AppSettings> & {
+        defaultModel?: string;
+        opencodeModel?: string;
+      };
       const validPolicy =
         parsed.sourcePolicy === "search_first" ||
         parsed.sourcePolicy === "vault_only" ||
         parsed.sourcePolicy === "auto"
           ? parsed.sourcePolicy
           : defaults.sourcePolicy;
+      const savedModels = normalizeStringRecord(parsed.modelsByEngine);
+      const modelsByEngine = { ...defaultByEngine, ...savedModels };
+      if (!savedModels.agy && typeof parsed.defaultModel === "string" && parsed.defaultModel) {
+        modelsByEngine.agy = parsed.defaultModel;
+      }
+      if (!savedModels.opencode && typeof parsed.opencodeModel === "string" && parsed.opencodeModel) {
+        modelsByEngine.opencode = parsed.opencodeModel;
+      }
       return {
         vaultDir: parsed.vaultDir || defaults.vaultDir,
-        defaultModel: parsed.defaultModel || defaults.defaultModel,
+        engine: normalizeEngineId(parsed.engine, defaults.engine),
+        modelsByEngine,
+        compaction: normalizeCompactionConfig(parsed.compaction),
         theme: parsed.theme === "light" ? "light" : "dark",
         sourcePolicy: validPolicy,
       };
@@ -228,12 +328,30 @@ export class VaultStore {
   }
 
   saveSettings(patch: Partial<AppSettings>): AppSettings {
-    const next = { ...this.loadSettings(), ...patch };
+    const current = this.loadSettings();
+    const definedPatch = Object.fromEntries(
+      Object.entries(patch).filter(([, value]) => value !== undefined),
+    ) as Partial<AppSettings>;
+    const next: AppSettings = {
+      ...current,
+      ...definedPatch,
+      engine: patch.engine ? normalizeEngineId(patch.engine, current.engine) : current.engine,
+      modelsByEngine: {
+        ...current.modelsByEngine,
+        ...normalizeStringRecord(patch.modelsByEngine),
+      },
+      compaction: {
+        ...current.compaction,
+        ...normalizeCompactionConfig({ ...current.compaction, ...patch.compaction }),
+      },
+    };
     if (patch.vaultDir && patch.vaultDir !== this.vaultDir) {
       this.vaultDir = patch.vaultDir;
+      next.vaultDir = patch.vaultDir;
       this.ensureStructure();
       this.migrateLegacyIfNeeded();
     }
+    fs.mkdirSync(path.join(this.vaultDir, ".harness"), { recursive: true });
     fs.writeFileSync(this.settingsPath(), JSON.stringify(next, null, 2) + "\n", "utf8");
     return next;
   }
@@ -275,7 +393,7 @@ export class VaultStore {
       const sp = path.join(sessionsRoot, entry.name, "session.json");
       if (!fs.existsSync(sp)) continue;
       try {
-        sessions.push(JSON.parse(fs.readFileSync(sp, "utf8")) as SessionRecord);
+        sessions.push(normalizeSessionRecord(JSON.parse(fs.readFileSync(sp, "utf8")) as Record<string, unknown>));
       } catch {
         // Skip corrupted session files.
       }
@@ -288,9 +406,19 @@ export class VaultStore {
       assertSafeId(sessionId, "sessionId");
       const sp = this.sessionPath(sessionId);
       if (!fs.existsSync(sp)) return null;
-      return JSON.parse(fs.readFileSync(sp, "utf8")) as SessionRecord;
+      const parsed = JSON.parse(fs.readFileSync(sp, "utf8")) as Record<string, unknown>;
+      return normalizeSessionRecord(parsed);
     } catch {
       return null;
+    }
+  }
+
+  clearSessionModels(): void {
+    for (const session of this.listSessions()) {
+      if (session.model) {
+        session.model = null;
+        this.saveSession(session);
+      }
     }
   }
 
@@ -351,6 +479,7 @@ export class VaultStore {
     subjectType?: SubjectType;
     attachments?: string[];
     model?: string | null;
+    engine?: EngineId;
     focusNodeIds?: string[];
     activeNodeId?: string | null;
   }): TopicState {
@@ -362,6 +491,9 @@ export class VaultStore {
     }
 
     const now = new Date().toISOString();
+    const settings = this.loadSettings();
+    const engine: EngineId =
+      typeof input.engine === "string" && hasEngine(input.engine) ? input.engine : settings.engine;
     const session: SessionRecord = {
       id: slug,
       title: input.title.trim(),
@@ -373,8 +505,14 @@ export class VaultStore {
       focusNodeIds: input.focusNodeIds ?? [],
       passiveStreak: 0,
       attachments: (input.attachments || []).filter(Boolean),
-      agyConversationId: null,
-      model: input.model ?? this.loadSettings().defaultModel,
+      engine,
+      engineSessionIds: {},
+      model:
+        input.model ?? settings.modelsByEngine[engine] ?? getEngine(engine).defaultModel,
+      threadSummary: null,
+      compactedMessageCount: 0,
+      compactedAt: null,
+      compactionCount: 0,
       practice: null,
       createdAt: now,
       updatedAt: now,

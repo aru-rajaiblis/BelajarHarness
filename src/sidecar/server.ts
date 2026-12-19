@@ -3,16 +3,29 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { revealNextNodeInSlice, sliceGraphForSession, slugify } from "../core/graph.ts";
-import type { ChatMessage, GraphMode, Phase, SubjectType, TopicState } from "../core/types.ts";
-import { listAgyModels, runAgyTurn } from "./agy-runner.ts";
+import type {
+  ChatMessage,
+  CompactionConfig,
+  EngineId,
+  GraphMode,
+  Phase,
+  SubjectType,
+  TopicState,
+} from "../core/types.ts";
+import { checkCompactionTrigger, summarizeThread } from "./compaction.ts";
+import { getEngine, hasEngine, listEngineDescriptors, listEngines } from "./engines/index.ts";
 import { HarnessMcpHandler } from "./mcp-server.ts";
-import { buildTurnPrompt, ensureAgyPluginWorkspace } from "./prompt-builder.ts";
+import { buildTurnPrompt } from "./prompt-builder.ts";
 import { DEFAULT_VAULT_DIR, VaultStore } from "./vault-store.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
-const RUNTIME_WORKSPACE = path.join(REPO_ROOT, ".runtime", "agy-workspace");
+const RUNTIME_ROOT = path.join(REPO_ROOT, ".runtime");
 const PORT = Number(process.env.PORT || 47821);
+
+function engineWorkspaceDir(engineId: EngineId): string {
+  return path.join(RUNTIME_ROOT, `${engineId}-workspace`);
+}
 
 const store = new VaultStore(DEFAULT_VAULT_DIR);
 
@@ -86,6 +99,73 @@ function isShortPassiveReply(text: string): boolean {
   return false;
 }
 
+async function maybeCompactThread(
+  sessionId: string,
+  priorMessages: ChatMessage[],
+  signal: AbortSignal,
+): Promise<void> {
+  const session = store.getSession(sessionId);
+  if (!session) return;
+  const settings = store.loadSettings();
+  const config = settings.compaction;
+  const trigger = checkCompactionTrigger(session, priorMessages, config);
+  if (!trigger.shouldCompact) return;
+
+  const topic = store.getTopic(sessionId);
+  if (!topic) return;
+  const adapter = getEngine(settings.engine);
+  const baseModel =
+    topic.engine === settings.engine && topic.model
+      ? topic.model
+      : settings.modelsByEngine[settings.engine] ?? adapter.defaultModel;
+  const summaryModel = config.summarizerModel ?? baseModel;
+  const activeNode = topic.nodes.find((n) => n.id === topic.activeNodeId);
+  const sourceNotes =
+    config.readContext === "sidecar"
+      ? store.searchLearningVault([topic.title, activeNode?.title].filter(Boolean).join(" "))
+      : [];
+  const pendingMessages = priorMessages.slice(Math.max(0, session.compactedMessageCount));
+
+  broadcast(sessionId, "tool", {
+    name: "compact_thread",
+    summary: "Merangkum riwayat percakapan agar konteks tetap ringkas",
+  });
+  const result = await summarizeThread(
+    {
+      topic,
+      existingSummary: topic.threadSummary,
+      messages: pendingMessages,
+      config,
+      sourceNotes,
+    },
+    {
+      runPrompt: (prompt, promptSignal) =>
+        adapter.runPrompt({
+          workspaceDir: engineWorkspaceDir(adapter.id),
+          mcpPort: PORT,
+          model: summaryModel,
+          prompt,
+          signal: promptSignal,
+        }),
+    },
+    signal,
+  );
+  if (!result) return;
+
+  const latest = store.getSession(sessionId);
+  if (!latest) return;
+  latest.threadSummary = result.summary;
+  latest.compactedMessageCount = priorMessages.length;
+  latest.compactedAt = new Date().toISOString();
+  latest.compactionCount = latest.compactionCount + 1;
+  latest.engineSessionIds = {};
+  store.saveSession(latest);
+  broadcast(sessionId, "state", {
+    topic: store.getTopic(sessionId)!,
+    reason: `Thread diringkas (${result.strategy})`,
+  });
+}
+
 async function handleChatTurn(sessionId: string, message: string): Promise<void> {
   const session = store.getSession(sessionId);
   if (!session) throw new Error("Sesi tidak ditemukan");
@@ -103,6 +183,7 @@ async function handleChatTurn(sessionId: string, message: string): Promise<void>
     store.saveSession(session);
   }
 
+  const priorMessages = store.getMessages(sessionId);
   const userMsg: ChatMessage = {
     id: crypto.randomUUID(),
     role: "user",
@@ -117,24 +198,44 @@ async function handleChatTurn(sessionId: string, message: string): Promise<void>
   activeRuns.set(sessionId, controller);
   broadcast(sessionId, "run_start", { topicId: sessionId });
 
-  const hydratedBefore = store.getTopic(sessionId)!;
-  const globalGraph = store.getGraph();
-  const settings = store.loadSettings();
-  const overrideNotice = consumeOverrideNotices(sessionId);
-  const fullPrompt = buildTurnPrompt(
-    hydratedBefore,
-    globalGraph,
-    message,
-    overrideNotice,
-    settings.sourcePolicy,
-  );
-  const effectiveModel = session.model || settings.defaultModel;
-
   void (async () => {
     try {
-      const result = await runAgyTurn({
-        workspaceDir: RUNTIME_WORKSPACE,
-        topic: hydratedBefore,
+      await maybeCompactThread(sessionId, priorMessages, controller.signal).catch(() => {
+        // Compaction never blocks the user's actual chat turn.
+      });
+
+      const hydratedBefore = store.getTopic(sessionId)!;
+      const globalGraph = store.getGraph();
+      const settings = store.loadSettings();
+      const engine: EngineId = settings.engine;
+      const adapter = getEngine(engine);
+      const overrideNotice = consumeOverrideNotices(sessionId);
+      const fullPrompt = buildTurnPrompt(
+        hydratedBefore,
+        globalGraph,
+        message,
+        overrideNotice,
+        settings.sourcePolicy,
+        adapter.toolNames,
+      );
+      const engineDefaultModel =
+        settings.modelsByEngine[engine] ?? adapter.defaultModel;
+      let effectiveModel = engineDefaultModel;
+      const latestSessionBeforeTurn = store.getSession(sessionId) ?? session;
+      if (latestSessionBeforeTurn.engine === engine && latestSessionBeforeTurn.model) {
+        effectiveModel = latestSessionBeforeTurn.model;
+      } else if (latestSessionBeforeTurn.engine !== engine) {
+        latestSessionBeforeTurn.engine = engine;
+        latestSessionBeforeTurn.model = engineDefaultModel;
+        store.saveSession(latestSessionBeforeTurn);
+      }
+
+      const result = await adapter.runTurn({
+        workspaceDir: engineWorkspaceDir(adapter.id),
+        mcpPort: PORT,
+        sessionId: hydratedBefore.engineSessionIds[adapter.id] ?? null,
+        title: hydratedBefore.title,
+        attachments: hydratedBefore.attachments,
         prompt: fullPrompt,
         model: effectiveModel,
         signal: controller.signal,
@@ -142,9 +243,12 @@ async function handleChatTurn(sessionId: string, message: string): Promise<void>
         onToolActivity: (activity) => broadcast(sessionId, "tool", activity),
       });
 
-      const latestSession = store.getSession(sessionId) ?? session;
-      if (result.conversationId && latestSession.agyConversationId !== result.conversationId) {
-        latestSession.agyConversationId = result.conversationId;
+      const latestSession = store.getSession(sessionId) ?? latestSessionBeforeTurn;
+      if (result.sessionId && latestSession.engineSessionIds[adapter.id] !== result.sessionId) {
+        latestSession.engineSessionIds = {
+          ...latestSession.engineSessionIds,
+          [adapter.id]: result.sessionId,
+        };
         store.saveSession(latestSession);
       }
 
@@ -340,6 +444,7 @@ function applyManualOverride(sessionId: string, body: Record<string, unknown>): 
 
     case "set_model": {
       session.model = typeof body.model === "string" && body.model ? body.model : null;
+      session.engine = store.loadSettings().engine;
       store.saveSession(session);
       return { topic: store.getTopic(session.id)! };
     }
@@ -395,9 +500,23 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "PATCH" && pathname === "/api/settings") {
       const body = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+      const engine =
+        typeof body.engine === "string" && hasEngine(body.engine) ? body.engine : undefined;
       const updated = store.saveSettings({
         vaultDir: typeof body.vaultDir === "string" ? body.vaultDir : undefined,
-        defaultModel: typeof body.defaultModel === "string" ? body.defaultModel : undefined,
+        engine,
+        modelsByEngine:
+          body.modelsByEngine &&
+          typeof body.modelsByEngine === "object" &&
+          !Array.isArray(body.modelsByEngine)
+            ? (body.modelsByEngine as Record<string, string>)
+            : undefined,
+        compaction:
+          body.compaction &&
+          typeof body.compaction === "object" &&
+          !Array.isArray(body.compaction)
+            ? (body.compaction as CompactionConfig)
+            : undefined,
         theme: body.theme === "light" || body.theme === "dark" ? body.theme : undefined,
         sourcePolicy:
           body.sourcePolicy === "search_first" ||
@@ -410,10 +529,19 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && pathname === "/api/engines") {
+      sendJson(res, 200, { engines: listEngineDescriptors() });
+      return;
+    }
+
     if (req.method === "GET" && pathname === "/api/models") {
       const refresh = url.searchParams.get("refresh") === "1";
-      const models = await listAgyModels(refresh);
-      sendJson(res, 200, { models });
+      const engineParam = url.searchParams.get("engine");
+      const engineId =
+        engineParam && hasEngine(engineParam) ? engineParam : store.loadSettings().engine;
+      const adapter = getEngine(engineId);
+      const models = await adapter.listModels(engineWorkspaceDir(adapter.id), refresh);
+      sendJson(res, 200, { models, engine: engineId });
       return;
     }
 
@@ -458,12 +586,15 @@ const server = http.createServer(async (req, res) => {
         typeof body.activeNodeId === "string" && body.activeNodeId
           ? slugify(body.activeNodeId)
           : null;
+      const engine =
+        typeof body.engine === "string" && hasEngine(body.engine) ? body.engine : undefined;
       const topic = store.createTopic({
         title,
         goal: typeof body.goal === "string" ? body.goal : "",
         subjectType,
         attachments,
         model: typeof body.model === "string" ? body.model : null,
+        engine,
         focusNodeIds,
         activeNodeId,
       });
@@ -561,8 +692,11 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  ensureAgyPluginWorkspace(RUNTIME_WORKSPACE, PORT);
+  for (const adapter of listEngines()) {
+    const workspaceDir = engineWorkspaceDir(adapter.id);
+    adapter.ensureWorkspace(workspaceDir, { mcpPort: PORT });
+    console.log(`[belajar-harness-sidecar] ${adapter.id} workspace: ${workspaceDir}`);
+  }
   console.log(`[belajar-harness-sidecar] listening on http://127.0.0.1:${PORT}`);
   console.log(`[belajar-harness-sidecar] vault: ${store.getVaultDir()}`);
-  console.log(`[belajar-harness-sidecar] agy plugin workspace: ${RUNTIME_WORKSPACE}`);
 });

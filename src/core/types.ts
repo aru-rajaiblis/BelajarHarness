@@ -72,6 +72,19 @@ export interface ChatMessage {
  * Stored per chat session inside `sessions/<id>/session.json`.
  * References nodes in the single Global Knowledge Graph via `focusNodeIds`.
  */
+export type EngineId = string;
+
+export interface EngineDescriptor {
+  id: EngineId;
+  label: string;
+  defaultModel: string;
+}
+
+export interface EngineToolNames {
+  webSearch: string;
+  searchVault: string;
+}
+
 export interface SessionRecord {
   id: string;
   title: string;
@@ -83,8 +96,13 @@ export interface SessionRecord {
   focusNodeIds: string[];
   passiveStreak: number;
   attachments: string[];
-  agyConversationId: string | null;
+  engine: EngineId;
+  engineSessionIds: Record<string, string>;
   model: string | null;
+  threadSummary: string | null;
+  compactedMessageCount: number;
+  compactedAt: string | null;
+  compactionCount: number;
   practice: PracticeSession | null;
   createdAt: string;
   updatedAt: string;
@@ -122,16 +140,42 @@ export interface DueReviewItem {
   overdueDays: number;
 }
 
-export interface AgyModelInfo {
+export interface ModelInfo {
   id: string;
   label: string;
 }
 
 export type SourcePolicy = "search_first" | "vault_only" | "auto";
 
+export type CompactionStrategy = "auto" | "llm-ephemeral" | "deterministic";
+
+export type CompactionReadContext = "none" | "sidecar";
+
+export interface CompactionConfig {
+  enabled: boolean;
+  strategy: CompactionStrategy;
+  triggerTurns: number;
+  maxInputTokens: number;
+  maxSummaryChars: number;
+  summarizerModel: string | null;
+  readContext: CompactionReadContext;
+}
+
+export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
+  enabled: true,
+  strategy: "auto",
+  triggerTurns: 8,
+  maxInputTokens: 12000,
+  maxSummaryChars: 3500,
+  summarizerModel: null,
+  readContext: "sidecar",
+};
+
 export interface AppSettings {
   vaultDir: string;
-  defaultModel: string;
+  engine: EngineId;
+  modelsByEngine: Record<string, string>;
+  compaction: CompactionConfig;
   theme: "light" | "dark";
   sourcePolicy: SourcePolicy;
 }

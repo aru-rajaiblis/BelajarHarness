@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DEFAULT_COMPACTION_CONFIG } from "../core/types.ts";
 import type {
-  AgyModelInfo,
   AppSettings,
-  ChatMessage,
   ConceptNode,
-  DueReviewItem,
+  EngineDescriptor,
+  EngineId,
+  ChatMessage,
   GlobalKnowledgeGraph,
   GraphMode,
+  ModelInfo,
   ToolActivity,
   TopicState,
   TopicSummary,
@@ -52,18 +54,20 @@ function loadChatWidthPreset(): ChatWidthPreset {
 export function App() {
   const [settings, setSettings] = useState<AppSettings>({
     vaultDir: "/home/aru-rajaiblis/Media/AgentMemory/008 - LearnHarness",
-    defaultModel: "gemini-4-neon-high",
+    engine: "agy",
+    modelsByEngine: {},
+    compaction: DEFAULT_COMPACTION_CONFIG,
     theme: "dark",
     sourcePolicy: "search_first",
   });
-  const [models, setModels] = useState<AgyModelInfo[]>([]);
+  const [engines, setEngines] = useState<EngineDescriptor[]>([]);
+  const [models, setModels] = useState<ModelInfo[]>([]);
   const [topics, setTopics] = useState<TopicSummary[]>([]);
   const [globalGraph, setGlobalGraph] = useState<GlobalKnowledgeGraph>({
     nodes: [],
     edges: [],
     updatedAt: "",
   });
-  const [dueItems, setDueItems] = useState<DueReviewItem[]>([]);
   const [loadingSidebar, setLoadingSidebar] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -124,35 +128,30 @@ export function App() {
   }, [resizingSplit]);
 
   const refreshSidebar = useCallback(async () => {
-    const [tRes, dRes, gRes] = await Promise.all([
-      api.listTopics(),
-      api.listDue(),
-      api.getVaultGraph(),
-    ]);
+    const [tRes, gRes] = await Promise.all([api.listTopics(), api.getVaultGraph()]);
     setTopics(tRes.topics);
-    setDueItems(dRes.items);
     setGlobalGraph(gRes.graph);
   }, []);
 
-  // Boot: load settings, models, topics, and due reviews
+  // Boot: load settings, models, topics, and vault graph
   useEffect(() => {
     let active = true;
     (async () => {
       try {
         setLoadingSidebar(true);
-        const [s, mRes, tRes, dRes, gRes] = await Promise.all([
+        const [s, eRes, mRes, tRes, gRes] = await Promise.all([
           api.getSettings(),
+          api.listEngines(),
           api.listModels(),
           api.listTopics(),
-          api.listDue(),
           api.getVaultGraph(),
         ]);
         if (!active) return;
         setSettings(s);
         document.documentElement.dataset.theme = s.theme;
+        setEngines(eRes.engines);
         setModels(mRes.models);
         setTopics(tRes.topics);
-        setDueItems(dRes.items);
         setGlobalGraph(gRes.graph);
         setBootError(null);
       } catch (err) {
@@ -268,11 +267,19 @@ export function App() {
     }
   };
 
+  const defaultEngineModel =
+    settings.modelsByEngine[settings.engine] ||
+    engines.find((e) => e.id === settings.engine)?.defaultModel ||
+    "";
+
   const handleSaveSettings = async (patch: Partial<AppSettings>, nextWidth: ChatWidthPreset) => {
     const updated = await api.patchSettings(patch);
     setSettings(updated);
     document.documentElement.dataset.theme = updated.theme;
     updateChatWidth(nextWidth);
+    setDraftModel(null);
+    const res = await api.listModels(updated.engine);
+    setModels(res.models);
     await refreshSidebar();
   };
 
@@ -281,7 +288,7 @@ export function App() {
     setStartingDraft(true);
     setChatError(null);
     try {
-      const selectedModel = draftModel || settings.defaultModel;
+      const selectedModel = draftModel || defaultEngineModel;
       const { topic: created } = await api.createTopic({
         title: deriveTopicTitle(text),
         subjectType: "auto",
@@ -331,31 +338,6 @@ export function App() {
     }
   };
 
-  const handleStartDueReview = async (item: DueReviewItem) => {
-    try {
-      let targetSessionId = item.topicId;
-      if (!targetSessionId || !topics.some((t) => t.id === targetSessionId)) {
-        const { topic: created } = await api.createTopic({
-          title: `Review: ${item.nodeTitle}`,
-          model: settings.defaultModel,
-          focusNodeIds: [item.nodeId],
-          activeNodeId: item.nodeId,
-        });
-        targetSessionId = created.id;
-      }
-      setActiveTopicId(targetSessionId);
-      const { topic: updated } = await api.override(targetSessionId, {
-        action: "start_review_node",
-        nodeId: item.nodeId,
-        triggerAgent: true,
-      });
-      setTopic(updated);
-      void refreshSidebar();
-    } catch (err) {
-      setChatError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const handleSelectConstellationNode = async (node: ConceptNode) => {
     // Open the most recent existing session that touched this node, or spin up a fresh session focused on it.
     const existingSession = topics.find((t) => node.sessionIds.includes(t.id));
@@ -376,7 +358,7 @@ export function App() {
     try {
       const { topic: created } = await api.createTopic({
         title: node.title,
-        model: draftModel || settings.defaultModel,
+        model: draftModel || defaultEngineModel,
         focusNodeIds: [node.id],
         activeNodeId: node.id,
       });
@@ -401,7 +383,7 @@ export function App() {
     try {
       const { topic: created } = await api.createTopic({
         title: clusterName,
-        model: draftModel || settings.defaultModel,
+        model: draftModel || defaultEngineModel,
         focusNodeIds: nodeIds,
         activeNodeId: nodeIds[0],
       });
@@ -418,7 +400,7 @@ export function App() {
   const modelOptions =
     models.length > 0
       ? models.map((m) => ({ value: m.id, label: m.label }))
-      : [{ value: settings.defaultModel, label: settings.defaultModel }];
+      : [{ value: defaultEngineModel, label: defaultEngineModel }];
 
   return (
     <div
@@ -430,12 +412,10 @@ export function App() {
         onToggleCollapse={() => setRailCollapsed((c) => !c)}
         topics={topics}
         activeTopicId={activeTopicId}
-        dueItems={dueItems}
         loading={loadingSidebar}
         theme={settings.theme}
         onSelectTopic={(id) => setActiveTopicId(id)}
         onDeleteTopic={handleDeleteTopic}
-        onStartDueReview={handleStartDueReview}
         onOpenNewTopic={() => {
           setActiveTopicId(null);
           setChatError(null);
@@ -479,7 +459,7 @@ export function App() {
                   placeholder="Mau belajar apa?"
                   disabled={startingDraft}
                   attachments={draftAttachments}
-                  model={draftModel || settings.defaultModel}
+                  model={draftModel || defaultEngineModel}
                   modelOptions={modelOptions}
                   onSend={(text) => void handleStartFromDraft(text)}
                   onAddAttachment={(p) =>
@@ -517,7 +497,7 @@ export function App() {
                   placeholder="Tulis topik atau pertanyaan pertama..."
                   disabled={startingDraft}
                   attachments={draftAttachments}
-                  model={draftModel || settings.defaultModel}
+                  model={draftModel || defaultEngineModel}
                   modelOptions={modelOptions}
                   onSend={(text) => void handleStartFromDraft(text)}
                   onAddAttachment={(p) =>
@@ -568,7 +548,11 @@ export function App() {
                   streamingText={streamingText}
                   liveTools={liveTools}
                   error={chatError}
-                  model={topic.model || settings.defaultModel}
+                  model={
+                    topic.engine === settings.engine && topic.model
+                      ? topic.model
+                      : defaultEngineModel
+                  }
                   modelOptions={modelOptions}
                   onDismissError={() => setChatError(null)}
                   onSend={handleSend}
@@ -625,11 +609,12 @@ export function App() {
       {showSettings && (
         <SettingsModal
           settings={settings}
+          engines={engines}
           chatWidth={chatWidth}
           models={models}
-          onRefreshModels={async () => {
-            const res = await api.listModels(true);
-            setModels(res.models);
+          onLoadModels={async (engine: EngineId, refresh = false) => {
+            const res = await api.listModels(engine, refresh);
+            return res.models;
           }}
           onSave={handleSaveSettings}
           onClose={() => setShowSettings(false)}

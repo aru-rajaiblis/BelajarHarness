@@ -1,11 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import type { AgyModelInfo, ToolActivity, TopicState } from "../core/types.ts";
+import type { ModelInfo, ToolActivity } from "../../core/types.ts";
+import { HARNESS_SYSTEM_RULES } from "../prompt-builder.ts";
+import type { EngineAdapter, EnginePromptInput, EngineTurnInput, EngineTurnResult } from "./types.ts";
 
-let cachedModels: { at: number; models: AgyModelInfo[] } | null = null;
+let cachedModels: { at: number; models: ModelInfo[] } | null = null;
 
-export function listAgyModels(forceRefresh = false): Promise<AgyModelInfo[]> {
+export function listAgyModels(forceRefresh = false): Promise<ModelInfo[]> {
   if (!forceRefresh && cachedModels && Date.now() - cachedModels.at < 60_000) {
     return Promise.resolve(cachedModels.models);
   }
@@ -22,7 +24,7 @@ export function listAgyModels(forceRefresh = false): Promise<AgyModelInfo[]> {
         return;
       }
 
-      const models: AgyModelInfo[] = [];
+      const models: ModelInfo[] = [];
       for (const rawLine of stdout.split(/\r?\n/)) {
         const line = rawLine.trim();
         if (!line || line.startsWith("Fetching")) continue;
@@ -48,6 +50,36 @@ export function listAgyModels(forceRefresh = false): Promise<AgyModelInfo[]> {
       }
     });
   });
+}
+
+function ensureAgyPluginWorkspace(workspaceDir: string, mcpPort: number): void {
+  const pluginDir = path.join(workspaceDir, ".agents", "plugins", "learnharness");
+  const rulesDir = path.join(pluginDir, "rules");
+  fs.mkdirSync(rulesDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(pluginDir, "plugin.json"),
+    JSON.stringify({ name: "learnharness" }, null, 2) + "\n",
+    "utf8",
+  );
+
+  fs.writeFileSync(
+    path.join(pluginDir, "mcp_config.json"),
+    JSON.stringify(
+      {
+        mcpServers: {
+          core: {
+            url: `http://127.0.0.1:${mcpPort}/mcp`,
+          },
+        },
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf8",
+  );
+
+  fs.writeFileSync(path.join(rulesDir, "AGENTS.md"), HARNESS_SYSTEM_RULES, "utf8");
 }
 
 function collectAddDirs(attachments: string[]): string[] {
@@ -95,54 +127,38 @@ function summarizeToolEvent(toolName: string, params: Record<string, unknown> | 
   return { name: toolName, summary: `Tool: ${toolName}` };
 }
 
-export interface RunAgyTurnOptions {
-  workspaceDir: string;
-  topic: TopicState;
-  prompt: string;
-  model?: string | null;
-  signal?: AbortSignal;
-  onDelta: (delta: string) => void;
-  onToolActivity: (activity: ToolActivity) => void;
-}
-
-export interface RunAgyTurnResult {
-  conversationId: string | null;
-  text: string;
-  toolEvents: ToolActivity[];
-}
-
-export function runAgyTurn(options: RunAgyTurnOptions): Promise<RunAgyTurnResult> {
+export function runAgyTurn(input: EngineTurnInput): Promise<EngineTurnResult> {
   return new Promise((resolve, reject) => {
     const args: string[] = [
       "-p",
-      options.prompt,
+      input.prompt,
       "--output-format",
       "stream-json",
       "--disable-slash-commands",
       "--dangerously-skip-permissions",
     ];
 
-    if (options.topic.agyConversationId) {
-      args.push("--conversation", options.topic.agyConversationId);
+    if (input.sessionId) {
+      args.push("--conversation", input.sessionId);
     }
 
-    if (options.model) {
-      args.push("--model", options.model);
+    if (input.model) {
+      args.push("--model", input.model);
     }
 
-    for (const dir of collectAddDirs(options.topic.attachments)) {
+    for (const dir of collectAddDirs(input.attachments)) {
       args.push("--add-dir", dir);
     }
 
     const child = spawn("agy", args, {
-      cwd: options.workspaceDir,
+      cwd: input.workspaceDir,
       stdio: ["ignore", "pipe", "pipe"],
       env: process.env,
     });
 
     let stdoutBuffer = "";
     let stderrBuffer = "";
-    let conversationId: string | null = options.topic.agyConversationId;
+    let conversationId: string | null = input.sessionId;
     let streamedText = "";
     let finalResponseText = "";
     const toolEvents: ToolActivity[] = [];
@@ -157,11 +173,11 @@ export function runAgyTurn(options: RunAgyTurnOptions): Promise<RunAgyTurnResult
       }, 2000).unref();
     };
 
-    if (options.signal) {
-      if (options.signal.aborted) {
+    if (input.signal) {
+      if (input.signal.aborted) {
         onAbort();
       } else {
-        options.signal.addEventListener("abort", onAbort, { once: true });
+        input.signal.addEventListener("abort", onAbort, { once: true });
       }
     }
 
@@ -188,7 +204,7 @@ export function runAgyTurn(options: RunAgyTurnOptions): Promise<RunAgyTurnResult
 
         if (step.step_type === "agent_response" && typeof step.text_delta === "string") {
           streamedText += step.text_delta;
-          options.onDelta(step.text_delta);
+          input.onDelta(step.text_delta);
         }
 
         if (step.step_type === "tool" && typeof step.tool_name === "string") {
@@ -206,7 +222,7 @@ export function runAgyTurn(options: RunAgyTurnOptions): Promise<RunAgyTurnResult
               )
             ) {
               toolEvents.push(activity);
-              options.onToolActivity(activity);
+              input.onToolActivity(activity);
             }
           }
         }
@@ -240,12 +256,12 @@ export function runAgyTurn(options: RunAgyTurnOptions): Promise<RunAgyTurnResult
     });
 
     child.on("error", (err) => {
-      options.signal?.removeEventListener("abort", onAbort);
+      input.signal?.removeEventListener("abort", onAbort);
       reject(new Error(`Gagal menjalankan agy CLI: ${err.message}`));
     });
 
     child.on("close", (code) => {
-      options.signal?.removeEventListener("abort", onAbort);
+      input.signal?.removeEventListener("abort", onAbort);
       if (stdoutBuffer.trim()) processLine(stdoutBuffer);
 
       if (aborted) {
@@ -261,10 +277,123 @@ export function runAgyTurn(options: RunAgyTurnOptions): Promise<RunAgyTurnResult
       }
 
       resolve({
-        conversationId,
+        sessionId: conversationId,
         text,
         toolEvents,
       });
     });
   });
 }
+
+export function runAgyPrompt(input: EnginePromptInput): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const args: string[] = [
+      "-p",
+      input.prompt,
+      "--output-format",
+      "stream-json",
+      "--disable-slash-commands",
+      "--dangerously-skip-permissions",
+    ];
+    if (input.model) args.push("--model", input.model);
+
+    const child = spawn("agy", args, {
+      cwd: input.workspaceDir,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+    });
+
+    let stdoutBuffer = "";
+    let stderrBuffer = "";
+    let streamedText = "";
+    let finalResponseText = "";
+    let aborted = false;
+
+    const onAbort = () => {
+      aborted = true;
+      child.kill("SIGTERM");
+      setTimeout(() => {
+        if (!child.killed) child.kill("SIGKILL");
+      }, 2000).unref();
+    };
+    if (input.signal) {
+      if (input.signal.aborted) onAbort();
+      else input.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    const processLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("{")) return;
+      let ev: Record<string, unknown>;
+      try {
+        ev = JSON.parse(trimmed) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (ev.event === "step_update" && ev.step_update && typeof ev.step_update === "object") {
+        const step = ev.step_update as Record<string, unknown>;
+        if (step.step_type === "agent_response" && typeof step.text_delta === "string") {
+          streamedText += step.text_delta;
+        }
+        return;
+      }
+      if (ev.event === "result" && ev.result && typeof ev.result === "object") {
+        const res = ev.result as Record<string, unknown>;
+        if (typeof res.response === "string") finalResponseText = res.response;
+      }
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdoutBuffer += chunk.toString("utf8");
+      let idx = stdoutBuffer.indexOf("\n");
+      while (idx !== -1) {
+        processLine(stdoutBuffer.slice(0, idx));
+        stdoutBuffer = stdoutBuffer.slice(idx + 1);
+        idx = stdoutBuffer.indexOf("\n");
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrBuffer += chunk.toString("utf8");
+    });
+    child.on("error", (err) => {
+      input.signal?.removeEventListener("abort", onAbort);
+      reject(new Error(`Gagal menjalankan agy CLI: ${err.message}`));
+    });
+    child.on("close", (code) => {
+      input.signal?.removeEventListener("abort", onAbort);
+      if (stdoutBuffer.trim()) processLine(stdoutBuffer);
+      if (aborted) {
+        reject(new Error("Ringkasan dibatalkan."));
+        return;
+      }
+      const text = (streamedText || finalResponseText).trim();
+      if (code !== 0 && !text) {
+        reject(new Error(stderrBuffer.trim() || `agy keluar dengan kode ${code}`));
+        return;
+      }
+      resolve(text);
+    });
+  });
+}
+
+export const agyAdapter: EngineAdapter = {
+  id: "agy",
+  label: "agy CLI",
+  defaultModel: "gemini-4-neon-high",
+  toolNames: {
+    webSearch: "search_web",
+    searchVault: "harness_search_vault",
+  },
+  ensureWorkspace(workspaceDir, ctx) {
+    ensureAgyPluginWorkspace(workspaceDir, ctx.mcpPort);
+  },
+  listModels(_workspaceDir, forceRefresh = false) {
+    return listAgyModels(forceRefresh);
+  },
+  runTurn(input) {
+    return runAgyTurn(input);
+  },
+  runPrompt(input) {
+    return runAgyPrompt(input);
+  },
+};

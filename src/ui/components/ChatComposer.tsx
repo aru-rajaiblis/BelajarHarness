@@ -266,7 +266,7 @@ export function ChatComposer({
             dropUp
             align="right"
             disabled={disabled || running}
-            ariaLabel="Pilih model agy"
+            ariaLabel="Pilih model agen"
             value={model}
             options={modelOptions}
             onChange={onChangeModel}

@@ -1,9 +1,10 @@
 import type {
-  AgyModelInfo,
   AppSettings,
   ChatMessage,
-  DueReviewItem,
+  EngineDescriptor,
+  EngineId,
   GlobalKnowledgeGraph,
+  ModelInfo,
   SubjectType,
   TopicState,
   TopicSummary,
@@ -40,10 +41,17 @@ export const api = {
   getSettings: () => reqJson<AppSettings>("/api/settings"),
   patchSettings: (patch: Partial<AppSettings>) =>
     reqJson<AppSettings>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
-  listModels: (refresh = false) =>
-    reqJson<{ models: AgyModelInfo[] }>(`/api/models${refresh ? "?refresh=1" : ""}`),
+  listEngines: () => reqJson<{ engines: EngineDescriptor[] }>("/api/engines"),
+  listModels: (engine?: EngineId, refresh = false) => {
+    const params = new URLSearchParams();
+    if (engine) params.set("engine", engine);
+    if (refresh) params.set("refresh", "1");
+    const qs = params.toString();
+    return reqJson<{ models: ModelInfo[]; engine: EngineId }>(
+      `/api/models${qs ? `?${qs}` : ""}`,
+    );
+  },
   listTopics: () => reqJson<{ topics: TopicSummary[] }>("/api/topics"),
-  listDue: () => reqJson<{ items: DueReviewItem[] }>("/api/due"),
   getVaultGraph: () => reqJson<VaultGraphResponse>("/api/graph"),
   createTopic: (payload: {
     title: string;
@@ -51,6 +59,7 @@ export const api = {
     subjectType?: SubjectType;
     attachments?: string[];
     model?: string;
+    engine?: EngineId;
     focusNodeIds?: string[];
     activeNodeId?: string;
   }) => reqJson<{ topic: TopicState }>("/api/topics", { method: "POST", body: JSON.stringify(payload) }),
